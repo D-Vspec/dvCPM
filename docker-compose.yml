@@ -4,9 +4,10 @@
 #
 # Tools (Llama Chat agent mode):
 #   - built-in, read-only: file_glob_search, read_file, grep_search, get_info. They run inside this
-#     container, so they only see ~/files (mounted read-only at /data). Never mount a folder holding
-#     secrets (~/work: .env, backups; ~/notes: trilium session secret): web_fetch could leak them via
-#     prompt injection.
+#     container, so they only see the read-only mounts: ~/files at /data, the media drive at /mnt/data
+#     (same path as on the Pi) minus immich/ (photos + DB dumps with password hashes/API keys).
+#     Never mount a folder holding secrets (~/work: .env, backups; ~/notes: trilium session secret):
+#     web_fetch could leak them via prompt injection.
 #   - MCP "web": web_search (Wikipedia) and web_fetch, from websearch_mcp.py.
 # Tools on a LAN address require an API key: LLAMA_API_KEY in .env (gitignored). Enter it in
 # Llama Chat's settings.
@@ -21,7 +22,10 @@ services:
       - /home/dvpi/work/models:/models:ro
       - ./websearch_mcp.py:/mcp/websearch_mcp.py:ro
       - ./mcp.json:/mcp/mcp.json:ro
-      - /home/dvpi/files:/data:ro    # the only folder the model can see
+      - /home/dvpi/files:/data:ro
+      - /mnt/data:/mnt/data:ro
+    tmpfs:
+      - /mnt/data/immich:ro,size=4k    # hides immich/ inside the container
     command: >
       -m /models/MiniCPM5-1B-Q8_0.gguf --alias minicpm5-1b
       --host 0.0.0.0 --port 8080
