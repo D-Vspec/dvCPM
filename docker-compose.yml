@@ -8,8 +8,9 @@
 #     container, so they only see the read-only mounts: ~/files at /data, the media drive at /mnt/data
 #     (same path as on the Pi) minus immich/ (photos + DB dumps with password hashes/API keys).
 #     Never mount a folder holding secrets (~/work: .env, backups; ~/notes: trilium session secret):
-#     web_fetch could leak them via prompt injection.
-#   - MCP "web": web_search (Wikipedia) and web_fetch, from websearch_mcp.py.
+#     web_lookup could leak them via prompt injection.
+#   - MCP "web": web_lookup (URL -> page text, arXiv link/ID -> abstract, else Wikipedia search),
+#     from websearch_mcp.py.
 # Tools on a LAN address require an API key: LLAMA_API_KEY in .env (gitignored). Enter it in
 # Llama Chat's settings.
 services:

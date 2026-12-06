@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal stdio MCP server: `search` (Wikipedia API) and `fetch` (page text). Stdlib only.
+"""Minimal stdio MCP server: one `lookup` tool -> arXiv API, page text, or Wikipedia search. Stdlib only.
 
 llama-server spawns it per --mcp-servers-config; one JSON-RPC message per line on stdin/stdout.
 Self-check: python3 websearch_mcp.py --test
@@ -10,17 +10,19 @@ UA = "PiClaude-websearch/1.0 (personal home server)"
 MAX_CHARS = 6000  # fits MiniCPM's 16k ctx with room for the conversation
 
 TOOLS = [
-    {"name": "search", "description": (
-        # Wikipedia-backed, but described broadly: with "Search Wikipedia" MiniCPM-1B refused lookups
-        # like "current ruler of X" as out of scope (0/3); this wording got 5/5.
-        "Look up facts on the web: people, rulers, leaders, places, countries, organizations, products, "
-        "events, definitions. Use this whenever the user asks to look up, find or search for something, "
-        "or asks a factual question. Returns titles, URLs and short article intros; call web_fetch on a URL to read more."),
+    # One tool, routed in code. With separate search/fetch tools MiniCPM-1B picked the wrong one for
+    # links (arXiv URL 4/6, blog URL 0/6, even after rewording descriptions); now it only has to
+    # decide "use the web", and route() makes the URL-vs-search choice deterministically.
+    {"name": "lookup", "description": (
+        "Look things up on the web. Pass a link (any http/https URL the user gives, e.g. an arxiv.org paper, "
+        "a blog post, an article) to read it, or a search query to look up facts about people, rulers, "
+        "places, countries, organizations, products, events or definitions. Use this whenever the user "
+        "gives a link, asks to summarise a paper or page, or asks you to look up, find or search for something."),
      "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string"}}, "required": ["query"]}},
-    {"name": "fetch", "description": "Fetch a web page and return its readable text.",
-     "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}},
+         "query": {"type": "string", "description": "A URL, an arXiv ID, or search keywords"}}, "required": ["query"]}},
 ]
+
+ARXIV_ID = r"(\d{4}\.\d{4,5})(v\d+)?"
 
 
 def get(url, data=None):
@@ -33,8 +35,8 @@ def strip_tags(s):
     return html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
 
 
-# ponytail: Wikipedia only (DuckDuckGo blocks scripted requests). For general web search add a
-# search API (e.g. Brave) behind this same tool.
+# ponytail: keyword search is Wikipedia only (DuckDuckGo blocks scripted requests). For general web
+# search add a search API (e.g. Brave) in wiki_search's place.
 N_RESULTS = 4  # fixed: the model asked for max_results=1 and trusted a wrong top hit
 
 
@@ -58,15 +60,39 @@ def page_text(page):
     return text[:MAX_CHARS] + (" …[truncated]" if len(text) > MAX_CHARS else "")
 
 
+def route(query):
+    """-> ("arxiv", id) | ("url", url) | ("search", query)"""
+    q = query.strip()
+    m = re.search(r"arxiv\.org/(?:abs|pdf|html)/" + ARXIV_ID, q) or re.fullmatch(r"(?:arxiv:)?\s*" + ARXIV_ID, q, re.I)
+    if m:
+        return "arxiv", m.group(1)
+    m = re.search(r"https?://\S+", q)
+    if m:
+        return "url", m.group(0).rstrip(").,;'\"")
+    return "search", q
+
+
+def arxiv(paper_id):
+    import xml.etree.ElementTree as ET
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    e = ET.fromstring(get("https://export.arxiv.org/api/query?id_list=" + paper_id)).find("a:entry", ns)
+    if e is None or e.find("a:title", ns) is None:
+        return f"No arXiv paper {paper_id}."
+    f = lambda tag: re.sub(r"\s+", " ", e.find(tag, ns).text or "").strip()
+    authors = ", ".join(a.find("a:name", ns).text for a in e.findall("a:author", ns))
+    return (f"{f('a:title')}\nAuthors: {authors}\nPublished: {f('a:published')[:10]}\n"
+            f"https://arxiv.org/abs/{paper_id}\n\nAbstract: {f('a:summary')}")
+
+
 def call(name, args):
-    if name == "search":
-        return wiki_search(args["query"])
-    if name == "fetch":
-        url = args["url"]
-        if not url.startswith(("http://", "https://")):
-            raise ValueError("only http(s) URLs")
-        return page_text(get(url))
-    raise ValueError(f"unknown tool {name}")
+    if name != "lookup":
+        raise ValueError(f"unknown tool {name}")
+    kind, arg = route(args.get("query") or args.get("url") or "")
+    if kind == "arxiv":
+        return arxiv(arg)
+    if kind == "url":
+        return page_text(get(arg))
+    return wiki_search(arg)
 
 
 def handle(msg):
@@ -96,7 +122,13 @@ def test():
     assert format_hits([hit]) == "Raspberry Pi\nhttps://en.wikipedia.org/wiki/Raspberry_Pi\nA single-board computer.", format_hits([hit])
     assert format_hits([]) == "No results."
     assert page_text("<head><title>t</title></head><script>x()</script><p>Hello&nbsp;<b>world</b></p>") == "Hello world"
-    assert handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"][0]["name"] == "search"
+    assert handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"][0]["name"] == "lookup"
+    assert route("https://arxiv.org/abs/2311.12424") == ("arxiv", "2311.12424")
+    assert route("see https://arxiv.org/pdf/2311.12424v2.pdf") == ("arxiv", "2311.12424")
+    assert route("2311.12424") == ("arxiv", "2311.12424")
+    assert route("Summarise https://simonwillison.net/.") == ("url", "https://simonwillison.net/")
+    assert route("ruler of Liechtenstein") == ("search", "ruler of Liechtenstein")
+    assert route("population in 2023.5 terms") == ("search", "population in 2023.5 terms")
     assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     print("ok")
 
