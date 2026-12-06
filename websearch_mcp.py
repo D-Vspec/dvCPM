@@ -10,9 +10,14 @@ UA = "PiClaude-websearch/1.0 (personal home server)"
 MAX_CHARS = 6000  # fits MiniCPM's 16k ctx with room for the conversation
 
 TOOLS = [
-    {"name": "search", "description": "Search Wikipedia. Returns article titles, URLs and snippets. Use fetch on a URL to read it.",
+    {"name": "search", "description": (
+        # Wikipedia-backed, but described broadly: with "Search Wikipedia" MiniCPM-1B refused lookups
+        # like "current ruler of X" as out of scope (0/3); this wording got 5/5.
+        "Look up facts on the web: people, rulers, leaders, places, countries, organizations, products, "
+        "events, definitions. Use this whenever the user asks to look up, find or search for something, "
+        "or asks a factual question. Returns titles, URLs and short article intros; call web_fetch on a URL to read more."),
      "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string"}, "max_results": {"type": "integer", "default": 5}}, "required": ["query"]}},
+         "query": {"type": "string"}}, "required": ["query"]}},
     {"name": "fetch", "description": "Fetch a web page and return its readable text.",
      "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}},
 ]
@@ -30,16 +35,21 @@ def strip_tags(s):
 
 # ponytail: Wikipedia only (DuckDuckGo blocks scripted requests). For general web search add a
 # search API (e.g. Brave) behind this same tool.
-def wiki_search(query, n):
-    q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": query,
-                                "srlimit": n, "format": "json"})
-    hits = json.loads(get("https://en.wikipedia.org/w/api.php?" + q))["query"]["search"]
-    return format_hits(hits)
+N_RESULTS = 4  # fixed: the model asked for max_results=1 and trusted a wrong top hit
 
 
-def format_hits(hits):
-    return "\n\n".join(f"{h['title']}\nhttps://en.wikipedia.org/wiki/{urllib.parse.quote(h['title'].replace(' ', '_'))}\n"
-                       f"{strip_tags(h['snippet'])}" for h in hits) or "No results."
+def wiki_search(query):
+    # article intros instead of keyword snippets: they carry dates ("reigned until 1929") the model needs
+    q = urllib.parse.urlencode({"action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": N_RESULTS,
+                                "prop": "extracts", "exintro": 1, "explaintext": 1, "exsentences": 3,
+                                "exlimit": N_RESULTS, "format": "json", "formatversion": 2})
+    pages = json.loads(get("https://en.wikipedia.org/w/api.php?" + q)).get("query", {}).get("pages", [])
+    return format_hits(sorted(pages, key=lambda p: p["index"]))
+
+
+def format_hits(pages):
+    return "\n\n".join(f"{p['title']}\nhttps://en.wikipedia.org/wiki/{urllib.parse.quote(p['title'].replace(' ', '_'))}\n"
+                       f"{p.get('extract', '').strip()}" for p in pages) or "No results."
 
 
 def page_text(page):
@@ -50,7 +60,7 @@ def page_text(page):
 
 def call(name, args):
     if name == "search":
-        return wiki_search(args["query"], int(args.get("max_results") or 5))
+        return wiki_search(args["query"])
     if name == "fetch":
         url = args["url"]
         if not url.startswith(("http://", "https://")):
@@ -82,8 +92,8 @@ def handle(msg):
 
 
 def test():
-    hit = {"title": "Raspberry Pi", "snippet": 'A <span class="searchmatch">single</span>-board &amp; computer'}
-    assert format_hits([hit]) == "Raspberry Pi\nhttps://en.wikipedia.org/wiki/Raspberry_Pi\nA single-board & computer"
+    hit = {"index": 1, "title": "Raspberry Pi", "extract": "A single-board computer. "}
+    assert format_hits([hit]) == "Raspberry Pi\nhttps://en.wikipedia.org/wiki/Raspberry_Pi\nA single-board computer.", format_hits([hit])
     assert format_hits([]) == "No results."
     assert page_text("<head><title>t</title></head><script>x()</script><p>Hello&nbsp;<b>world</b></p>") == "Hello world"
     assert handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"][0]["name"] == "search"
