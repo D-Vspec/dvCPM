@@ -1,19 +1,35 @@
 # MiniCPM5-1B on llama.cpp. Web UI + OpenAI/Anthropic API at http://dvpi.local:8082
 # Deploy: rsync this dir to ~/work/llm on the Pi, then `docker compose up -d` there.
 # Model file: ~/work/models/MiniCPM5-1B-Q8_0.gguf (Q8_0: ~2x F16 speed, no measurable quality loss).
+#
+# Tools (Llama Chat agent mode):
+#   - built-in, read-only: file_glob_search, read_file, grep_search, get_info. They run inside this
+#     container, so they only see ~/files (mounted read-only at /data). Never mount a folder holding
+#     secrets (~/work: .env, backups; ~/notes: trilium session secret): web_fetch could leak them via
+#     prompt injection.
+#   - MCP "web": web_search (Wikipedia) and web_fetch, from websearch_mcp.py.
+# Tools on a LAN address require an API key: LLAMA_API_KEY in .env (gitignored). Enter it in
+# Llama Chat's settings.
 services:
   minicpm:
     image: ghcr.io/ggml-org/llama.cpp:server
     container_name: minicpm
     restart: unless-stopped          # 24/7: comes back after reboots and crashes
     ports: ["8082:8080"]
-    volumes: ["/home/dvpi/work/models:/models:ro"]
+    env_file: .env
+    volumes:
+      - /home/dvpi/work/models:/models:ro
+      - ./websearch_mcp.py:/mcp/websearch_mcp.py:ro
+      - ./mcp.json:/mcp/mcp.json:ro
+      - /home/dvpi/files:/data:ro    # the only folder the model can see
     command: >
       -m /models/MiniCPM5-1B-Q8_0.gguf --alias minicpm5-1b
       --host 0.0.0.0 --port 8080
       -t 4 -np 1 -c 16384 --jinja
       --chat-template-kwargs '{"enable_thinking":false}'
       --temp 0.7 --top-p 0.95
+      --tools file_glob_search,read_file,grep_search,get_info
+      --mcp-servers-config /mcp/mcp.json
     logging:                         # SD card: cap container logs
       driver: json-file
       options: {max-size: "5m", max-file: "2"}
