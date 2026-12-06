@@ -1,0 +1,19 @@
+# MiniCPM5-1B on llama.cpp. Web UI + OpenAI/Anthropic API at http://dvpi.local:8082
+# Deploy: rsync this dir to ~/work/llm on the Pi, then `docker compose up -d` there.
+# Model file: ~/work/models/MiniCPM5-1B-Q8_0.gguf (Q8_0: ~2x F16 speed, no measurable quality loss).
+services:
+  minicpm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: minicpm
+    restart: unless-stopped          # 24/7: comes back after reboots and crashes
+    ports: ["8082:8080"]
+    volumes: ["/home/dvpi/work/models:/models:ro"]
+    command: >
+      -m /models/MiniCPM5-1B-Q8_0.gguf --alias minicpm5-1b
+      --host 0.0.0.0 --port 8080
+      -t 4 -np 1 -c 16384 --jinja
+      --chat-template-kwargs '{"enable_thinking":false}'
+      --temp 0.7 --top-p 0.95
+    logging:                         # SD card: cap container logs
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
