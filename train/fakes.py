@@ -305,14 +305,6 @@ def web_lookup(r):
     return {"query": url}, text + NUDGE
 
 
-def web_summarize(r):
-    if r.random() < 0.35:
-        pid, text = _paper(r)
-        return {"url": f"https://arxiv.org/abs/{pid}"}, text + NUDGE
-    url, text = _article(r)
-    return {"url": url}, text + NUDGE
-
-
 def trilium_save(r):
     if r.random() < 0.4:
         pid, text = _paper(r)
@@ -360,7 +352,7 @@ def read_file(r):
 
 GENERATORS = {"stack_system_status": system_status, "stack_containers": containers, "stack_media_activity": media_activity,
               "stack_media_library": media_library, "stack_music_library": music_library, "stack_service_health": service_health,
-              "stack_photo_library": photo_library, "web_lookup": web_lookup, "web_summarize": web_summarize,
+              "stack_photo_library": photo_library, "web_lookup": web_lookup,
               "trilium_save": trilium_save, "file_glob_search": file_glob_search, "grep_search": grep_search, "read_file": read_file}
 
 

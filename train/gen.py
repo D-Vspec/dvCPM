@@ -24,21 +24,24 @@ DATA = os.path.join(HERE, "data")
 TOOLS = json.load(open(os.path.join(HERE, "..", "eval", "tools.json")))
 DESC = {t["function"]["name"]: t["function"]["description"] for t in TOOLS}
 ARGKEY = {"stack_containers": "name", "stack_media_library": "title", "stack_music_library": "query",
-          "web_lookup": "query", "web_summarize": "url", "trilium_save": "url"}
+          "web_lookup": "query", "trilium_save": "url"}
 FORCE = {"stack_containers": "name", "stack_media_library": "title", "stack_music_library": "query"}  # fakes kwarg
 
 # examples per tool; arg tools get more (the 1B model must also pull out the title/link)
-PLAN = {"stack_system_status": 110, "stack_containers": 150, "stack_media_activity": 120, "stack_media_library": 160,
-        "stack_music_library": 150, "stack_service_health": 110, "stack_photo_library": 100, "web_lookup": 320,
-        "web_summarize": 150, "trilium_save": 150, "file_glob_search": 50, "grep_search": 50, "read_file": 50}
+PLAN = {"stack_system_status": 150, "stack_containers": 200, "stack_media_activity": 120, "stack_media_library": 160,
+        "stack_music_library": 190, "stack_service_health": 110, "stack_photo_library": 100, "web_lookup": 320,
+        "trilium_save": 190, "file_glob_search": 80, "grep_search": 50, "read_file": 50}
 N_NOTOOL, N_MULTI = 40, 200  # tool-only assistant: no-tool is just enough so "thanks" doesn't fire a tool
 
 # what each tool is for, and what it is NOT for (the confusions seen in the baseline eval)
 GUIDE = {
     "stack_system_status": "the Pi as a whole: RAM/memory, CPU, load, temperature, uptime, disk space, USB drives mounted, "
-                           "which PROCESS uses the most RAM or CPU. Not per-app/container questions.",
+                           "which PROCESS uses the most RAM or CPU, and how much RAM/CPU the assistant itself (you, MiniCPM) uses. "
+                           "Not per-app/container questions.",
     "stack_containers": "Docker containers / apps / services as containers: is <app> running, which app or container uses the "
-                        "most RAM, how many containers, restarts, uptime of one app. Include an app name in about half "
+                        "most RAM, how much RAM/CPU one app uses (how much ram is immich using -> this tool with name=immich, NOT the "
+                        "photo or music tool), is <app> running/up, how many containers, restarts, uptime of one app. "
+                        "Include an app name in about half "
                         "(arg = that name, e.g. jellyfin, immich, sonarr, qbittorrent, komga, trilium, vaultwarden, navidrome).",
     "stack_media_activity": "what is happening RIGHT NOW: who is watching Jellyfin, sessions, transcoding, what's playing on a "
                             "device, music being listened to on Navidrome, active torrent downloads, ETA, seeding count.",
@@ -47,7 +50,8 @@ GUIDE = {
                            "Use titles from this list only: {shows} (shows) and {movies} (movies). arg = the title as the "
                            "user wrote it (may be lowercase or partial); about 10% ask for totals/recently added with no title.",
     "stack_music_library": "songs/albums/artists in the Navidrome music library: is a song lossless/FLAC/MP3, bitrate, bit depth, "
-                           "sample rate, which album, how many albums by an artist, whether a song exists, totals, new music. "
+                           "sample rate, which album, how many albums by an artist, whether a song exists, totals, new / recently added "
+                           "music, songs or albums (any question about music, not movies/shows, goes here). "
                            "Use songs from {songs} and artists from {artists}. arg = the song or artist as written; about 10% "
                            "with no name (totals / recently added).",
     "stack_service_health": "are services up or down, outages, is anything broken/offline, Uptime Kuma, is <service> working.",
@@ -56,15 +60,17 @@ GUIDE = {
     "web_lookup": "ANY factual question, even easy ones the assistant might think it knows: people, places, history, "
                   "science, geography, definitions, what an acronym stands for, how a technology works (what is RAID, "
                   "what is a LoRA, what is jellyfin), how-to and command questions (how do I restart a docker container), "
-                  "comparisons (is 1080p better than 720p), dates, records, sports, current events; or read a link given. "
-                  "arg = short search keywords (2-5 words, like a Wikipedia search), or the URL / arXiv ID if one is given. "
+                  "comparisons (is 1080p better than 720p), dates, records, sports, current events; and read / summarize / "
+                  "explain / tl;dr a link or arXiv paper the user gives (about a third of messages: include an http(s) link "
+                  "or arXiv ID, invent plausible URLs). arg = short search keywords (2-5 words, like a Wikipedia search), or "
+                  "exactly the URL / arXiv ID if one is given. "
                   "Not for anything about the user's own server or library.",
-    "web_summarize": "summarize / explain / tl;dr a link the user gives (blog post, article, arXiv paper). Always include an "
-                     "http(s) link or arXiv ID in the message; arg = that link or ID. Invent plausible URLs.",
     "trilium_save": "save / clip / bookmark / keep / add a link or arXiv paper to Trilium or their notes / knowledge base. "
-                    "Always include the link or arXiv ID; arg = it. Invent plausible URLs.",
+                    "Always include the link or arXiv ID; arg = exactly that link or ID (often a bare ID like 2409.11111), never a "
+                    "title. Invent plausible URLs.",
     "file_glob_search": "find/list files by name or extension under /mnt/data (media drive) or /data (their files). "
-                        "Give args as a JSON object with path and include (a glob like *.epub).",
+                        "Give args as a JSON object with path and include (a glob like *.epub, *.mkv, *.flac, *.pdf: copy the "
+                        "extension exactly).",
     "grep_search": "search INSIDE text files in /data for a word. Give args as a JSON object with path, pattern, ignore_case.",
     "read_file": "show/read/open a specific file under /data, e.g. /data/notes/todo.txt. Give args as {{\"path\": ...}}.",
 }
@@ -206,7 +212,7 @@ def tool_call_args(tool, item):
         return a if isinstance(a, dict) and a.get("path") else None
     if tool in ARGKEY:
         v = (item.get("arg") or "").strip()
-        if not v and tool in ("web_summarize", "trilium_save", "web_lookup"):
+        if not v and tool in ("trilium_save", "web_lookup"):
             return None
         return {ARGKEY[tool]: v} if v else {}
     return {}
@@ -312,7 +318,7 @@ def gen_tool(teach, tool, n, done, write, rng):
 def one(teach, tool, job, rng):
     _, q, args = job
     try:
-        out = (web_output(teach, tool, args, q) if tool in ("web_lookup", "web_summarize")
+        out = (web_output(teach, tool, args, q) if tool == "web_lookup"
                else make_output(tool, args, random.Random(rng.random())))
         if out is None:
             return "", None

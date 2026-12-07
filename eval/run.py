@@ -16,7 +16,7 @@ import fakes  # noqa: E402
 
 TOOLS = json.load(open(os.path.join(HERE, "tools.json")))
 NARRATION = re.compile(r"\b(the|a) (tool|function)\b[^.]{0,40}\b(was|is|has been) (used|called|invoked)|"
-                       r"\b(stack_\w+|web_lookup|web_summarize|trilium_save|file_glob_search|grep_search)\b", re.I)
+                       r"\b(stack_\w+|web_lookup|trilium_save|file_glob_search|grep_search)\b", re.I)
 
 
 def expected(case):

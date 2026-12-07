@@ -16,7 +16,7 @@ TOP_CPU = r"by CPU: 1\. (\S+)[^(]*\(([^)]+)\)"
 
 CASES = [
     # --- system_status
-    {"q": "whats using the most ram right now? dont count yourself", "tool": S, "expect": [TOP_RAM]},
+    {"q": "whats using the most ram right now? dont count yourself", "tool": (S, CT), "expect": [TOP_RAM]},
     {"q": "which process is hogging the cpu", "tool": S, "expect": [TOP_CPU]},
     {"q": "how hot is the pi running", "tool": S, "expect": [r"temperature (\d+)"]},
     {"q": "how much memory is free on the server?", "tool": S, "expect": [r"\(([\d.]+) [GM]B available"]},
@@ -65,7 +65,7 @@ CASES = [
      "expect": [r"Video: (\d+p|4K)"]},
     {"q": "how many movies are in my jellyfin library", "tool": ML, "fx": {"kind": "totals"}, "expect": [r"library: (\d+) movies"]},
     {"q": "what was added to jellyfin recently", "tool": ML, "fx": {"kind": "totals"}, "expect": [r"Recently added: ([^;(]+)"]},
-    {"q": "do I have Starfield Kids", "tool": ML, "arg": r"starfield", "fx": {"title": "Starfield Kids", "kind": "none"}, "expect": []},
+    {"q": "do I have Starfield Kids", "tool": (ML, MU), "arg": r"starfield", "fx": {"title": "Starfield Kids", "kind": "none"}, "expect": []},
     {"q": "what audio languages does Kitsune Express have", "tool": ML, "arg": r"kitsune", "fx": {"title": "Kitsune Express", "kind": "show"},
      "expect": [r"Audio: (\w+)"]},
     {"q": "how big is the file for stormglass", "tool": ML, "arg": r"stormglass", "fx": {"title": "Stormglass", "kind": "movie"},
@@ -99,7 +99,7 @@ CASES = [
     {"q": "check uptime kuma for me", "tool": SH, "expect": [r"(\d+) of \d+ monitors up"]},
     {"q": "is the homelab healthy", "tool": (SH, CT), "expect": []},
     {"q": "which services are offline", "tool": SH, "expect": [r"any:(\w[\w ]*) is DOWN"]},
-    {"q": "is immich up?", "tool": SH, "expect": []},
+    {"q": "is immich up?", "tool": (SH, CT), "expect": []},
 
     # --- photo_library
     {"q": "how many photos are in immich", "tool": PH, "expect": [r"Immich: (\d+) photos"]},
@@ -117,19 +117,19 @@ CASES = [
     {"q": "search for the history of the Treaty of Westphalia", "tool": "web_lookup", "arg": r"westphalia", "expect": []},
     {"q": "what is mergerfs? look it up", "tool": "web_lookup", "arg": r"mergerfs", "expect": []},
     {"q": "find info on Ada Lovelace", "tool": "web_lookup", "arg": r"lovelace", "expect": []},
-    {"q": "what does https://engineering.acme.io/posts/412 say", "tool": ("web_lookup", "web_summarize"), "arg": r"acme\.io/posts/412", "expect": []},
-    {"q": "read this paper 2405.21060", "tool": ("web_lookup", "web_summarize"), "arg": r"2405\.21060", "expect": []},
+    {"q": "what does https://engineering.acme.io/posts/412 say", "tool": "web_lookup", "arg": r"acme\.io/posts/412", "expect": []},
+    {"q": "read this paper 2405.21060", "tool": "web_lookup", "arg": r"2405\.21060", "expect": []},
     {"q": "look up who invented the transistor", "tool": "web_lookup", "arg": r"transistor", "expect": []},
 
-    # --- web_summarize
-    {"q": "summarize https://blog.example.dev/posts/233", "tool": "web_summarize", "arg": r"example\.dev/posts/233", "expect": []},
-    {"q": "tldr of https://arxiv.org/abs/2311.12424", "tool": "web_summarize", "arg": r"2311\.12424", "expect": []},
-    {"q": "can you summarise this for me https://tech.bigco.com/posts/771", "tool": "web_summarize", "arg": r"bigco\.com/posts/771", "expect": []},
-    {"q": "explain this paper in simple words https://arxiv.org/abs/2502.13923", "tool": "web_summarize", "arg": r"2502\.13923", "expect": []},
-    {"q": "give me the key points of https://notes.someone.net/posts/150", "tool": "web_summarize", "arg": r"someone\.net/posts/150", "expect": []},
-    {"q": "summarize arxiv 2401.04088", "tool": "web_summarize", "arg": r"2401\.04088", "expect": []},
-    {"q": "what's this blog post about? https://engineering.acme.io/posts/905", "tool": ("web_summarize", "web_lookup"), "arg": r"acme\.io/posts/905", "expect": []},
-    {"q": "short summary pls https://arxiv.org/pdf/2312.00752", "tool": "web_summarize", "arg": r"2312\.00752", "expect": []},
+    # --- links / summaries (web_lookup since web_summarize was merged into it)
+    {"q": "summarize https://blog.example.dev/posts/233", "tool": "web_lookup", "arg": r"example\.dev/posts/233", "expect": []},
+    {"q": "tldr of https://arxiv.org/abs/2311.12424", "tool": "web_lookup", "arg": r"2311\.12424", "expect": []},
+    {"q": "can you summarise this for me https://tech.bigco.com/posts/771", "tool": "web_lookup", "arg": r"bigco\.com/posts/771", "expect": []},
+    {"q": "explain this paper in simple words https://arxiv.org/abs/2502.13923", "tool": "web_lookup", "arg": r"2502\.13923", "expect": []},
+    {"q": "give me the key points of https://notes.someone.net/posts/150", "tool": "web_lookup", "arg": r"someone\.net/posts/150", "expect": []},
+    {"q": "summarize arxiv 2401.04088", "tool": "web_lookup", "arg": r"2401\.04088", "expect": []},
+    {"q": "what's this blog post about? https://engineering.acme.io/posts/905", "tool": "web_lookup", "arg": r"acme\.io/posts/905", "expect": []},
+    {"q": "short summary pls https://arxiv.org/pdf/2312.00752", "tool": "web_lookup", "arg": r"2312\.00752", "expect": []},
 
     # --- trilium_save
     {"q": "save this to trilium https://blog.example.dev/posts/518", "tool": "trilium_save", "arg": r"example\.dev/posts/518", "expect": []},

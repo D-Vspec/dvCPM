@@ -125,7 +125,7 @@
   "type": "function",
   "function": {
    "name": "web_lookup",
-   "description": "Look things up on the web. Pass a link (any http/https URL the user gives, e.g. an arxiv.org paper, a blog post, an article) to read it, or a search query to look up facts about people, rulers, places, countries, organizations, products, events or definitions. Use this whenever the user gives a link, asks to summarise a paper or page, or asks you to look up, find or search for something.",
+   "description": "Look things up on the web, and read or summarize links. Pass a link (any http/https URL the user gives, e.g. an arxiv.org paper, a blog post, an article) or an arXiv ID to get its text, or search keywords to look up any fact: people, places, history, science, definitions, how things work, how-tos. Use this for every factual question and whenever the user gives a link or asks to summarize, explain or tl;dr one.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -136,25 +136,6 @@
     },
     "required": [
      "query"
-    ]
-   }
-  }
- },
- {
-  "type": "function",
-  "function": {
-   "name": "web_summarize",
-   "description": "Summarize a blog post, article, web page or arXiv paper. Pass its link; returns the text to summarize. Use this whenever the user asks to summarize or explain a link.",
-   "parameters": {
-    "type": "object",
-    "properties": {
-     "url": {
-      "type": "string",
-      "description": "The link (or arXiv ID) to summarize"
-     }
-    },
-    "required": [
-     "url"
     ]
    }
   }
