@@ -64,10 +64,12 @@ def _snapshot(r, extra=None):
         names[_cid(n)] = (n, st, status)
         if st == "running":
             running.append(n)
+    busy = r.choice([0.1, 0.3, 1, 1, 2.5])  # idle Pi .. something really working (e.g. a transcode)
     for c in running:
-        for _ in range(r.choice([1, 1, 2])):
+        for _ in range(1 if c == "minicpm" else r.choice([1, 1, 2])):
             ram = 2100 * MB + r.randint(-60, 60) * MB if c == "minicpm" else int(r.lognormvariate(4.3, 1.0) * MB)
-            procs.append([pid, "1000", 20, 0, ram * 3, ram, 0, "S", round(r.choice([0, 0, 0.1, 0.4, 1.5, 3.2, 12.5, 48.0]) * r.random(), 1),
+            cpu = r.uniform(150, 320) if c == "minicpm" else min(95.0, busy * r.choice([0, 0, 0.1, 0.4, 1.5, 3.2, 12.5, 48.0]) * r.random())
+            procs.append([pid, "1000", 20, 0, ram * 3, ram, 0, "S", round(cpu, 1),
                           0, 0, 4, CMD.get(c, c)])
             owner[pid] = _cid(c)
             pid += r.randint(1, 50)
@@ -79,9 +81,16 @@ def _snapshot(r, extra=None):
     used = sum(p[5] for p in procs) + r.randint(300, 900) * MB
     snap = {"mem": {"total": total, "used": min(used, total - 200 * MB), "available": max(total - used - r.randint(0, 400) * MB, 150 * MB),
                     "swap_total": 0, "swap_used": 0},
-            "cpu": [{"user": r.uniform(1, 60), "system": r.uniform(0.5, 12)}], "load": [round(r.uniform(0.1, 3.5), 2) for _ in range(3)],
+            "cpu": _cpu(r, procs), "load": [round(r.uniform(1.5, 5.5), 2) for _ in range(3)],
             "temp": round(r.uniform(42, 79), 1), "uptime": r.randint(600, 40 * 86400), "procs": procs}
     return snap, names, owner
+
+
+def _cpu(r, procs):
+    """lanstats layout: whole machine first, then 4 cores; consistent with the per-core process cpu%"""
+    total = min(99.0, sum(p[8] for p in procs) / 4 + r.uniform(0, 8))
+    split = lambda t: {"user": t * 0.8, "system": t * 0.2}
+    return [split(total)] + [split(min(100.0, total * r.uniform(0.7, 1.3))) for _ in range(4)]
 
 
 def _disks(r):
@@ -361,7 +370,7 @@ def test():
             args, out = gen(random.Random(seed))
             assert isinstance(args, dict) and isinstance(out, str) and len(out) > 20, (name, seed)
             if name == "stack_system_status":  # MiniCPM must only appear in the footer
-                assert "minicpm" not in out.split("(MiniCPM")[0].lower(), (seed, out)
+                assert "minicpm" not in "".join(l for l in out.split("\n") if l.startswith("Top")).lower(), (seed, out)
     a, out = system_status(random.Random(1))
     assert "Top processes by RAM: 1." in out and "(MiniCPM itself:" in out, out
     print("ok")

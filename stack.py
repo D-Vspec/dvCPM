@@ -92,15 +92,21 @@ def system_status(snap=None, names=None, owner=container_of, disks=None):
     names = names if names is not None else section_names()
     m = snap["mem"]
     up = snap["uptime"]
-    lines = [f"RAM: {size(m['used'])} used of {size(m['total'])} ({size(m['available'])} available)"
-             + (f", swap {size(m['swap_used'])} of {size(m['swap_total'])}" if m["swap_total"] else ", no swap"),
-             f"CPU: {snap['cpu'][0]['user'] + snap['cpu'][0]['system']:.0f}% busy, load {' '.join(f'{x:.2f}' for x in snap['load'])}"
-             + (f", temperature {snap['temp']:.0f} °C" if snap.get("temp") else ""),
-             f"Uptime: {int(up // 86400)} d {int(up % 86400 // 3600)} h"]
-    lines += disk_lines() if disks is None else disks
     procs = processes(snap, names, owner)
     mine = [p for p in procs if p["container"] == SELF]
     rest = [p for p in procs if p["container"] != SELF]
+    # the snapshot is taken right after MiniCPM generated the tool call, so it always looks busy: report the rest.
+    # cpu[0] is the whole machine (0-100%), process cpu% is per core (htop style, up to 100% x cores)
+    busy = snap["cpu"][0]["user"] + snap["cpu"][0]["system"]
+    cores = max(1, len(snap["cpu"]) - 1)
+    others = max(0.0, busy - sum(p["cpu"] for p in mine) / cores)
+    cpu = f"CPU: {others:.0f}% busy not counting MiniCPM ({busy:.0f}% in total)" if mine else f"CPU: {busy:.0f}% busy"
+    lines = [f"RAM: {size(m['used'])} used of {size(m['total'])} ({size(m['available'])} available)"
+             + (f", swap {size(m['swap_used'])} of {size(m['swap_total'])}" if m["swap_total"] else ", no swap"),
+             cpu + f", load {' '.join(f'{x:.2f}' for x in snap['load'])}"
+             + (f", temperature {snap['temp']:.0f} °C" if snap.get("temp") else ""),
+             f"Uptime: {int(up // 86400)} d {int(up % 86400 // 3600)} h"]
+    lines += disk_lines() if disks is None else disks
     label = lambda p: f"{short_cmd(p['cmd'])} ({p['container']})"
     lines.append("Top processes by RAM: " + "; ".join(f"{i}. {label(p)} {size(p['res'])}"
                  for i, p in enumerate(sorted(rest, key=lambda p: -p["res"])[:5], 1)))
@@ -108,7 +114,8 @@ def system_status(snap=None, names=None, owner=container_of, disks=None):
                  for i, p in enumerate(sorted(rest, key=lambda p: -p["cpu"])[:5], 1)))
     if mine:
         lines.append(f"(MiniCPM itself: {size(sum(p['res'] for p in mine))} RAM, "
-                     f"{sum(p['cpu'] for p in mine):.1f}% CPU; not listed above)")
+                     f"{sum(p['cpu'] for p in mine):.1f}% CPU; not listed above. Answering you is what raises the load and "
+                     f"temperature, so judge how the Pi is doing from the numbers without MiniCPM)")
     return "\n".join(lines)
 
 
