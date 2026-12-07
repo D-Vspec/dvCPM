@@ -31,7 +31,7 @@ FORCE = {"stack_containers": "name", "stack_media_library": "title", "stack_musi
 PLAN = {"stack_system_status": 110, "stack_containers": 150, "stack_media_activity": 120, "stack_media_library": 160,
         "stack_music_library": 150, "stack_service_health": 110, "stack_photo_library": 100, "web_lookup": 320,
         "web_summarize": 150, "trilium_save": 150, "file_glob_search": 50, "grep_search": 50, "read_file": 50}
-N_NOTOOL, N_MULTI = 160, 200  # the user wants every factual question looked up: no-tool is small talk only
+N_NOTOOL, N_MULTI = 40, 200  # tool-only assistant: no-tool is just enough so "thanks" doesn't fire a tool
 
 # what each tool is for, and what it is NOT for (the confusions seen in the baseline eval)
 GUIDE = {
@@ -322,12 +322,8 @@ def one(teach, tool, job, rng):
 def gen_notool(teach, n, done, write):
     have = sum(1 for k in done if k.startswith("none:"))
     # no factual questions here: those are web_lookup examples (user's rule: every factual question gets looked up)
-    topics = ["greetings, thanks, goodbyes and small talk (hi, thanks, ok cool, good night)",
-              "pure arithmetic and unit conversions with the numbers given (17*23, 100 F in C, 2.5 GB in MB)",
-              "creative writing tasks: a haiku, a name for a pet or server, a birthday message, a short joke",
-              "questions about the assistant itself (who are you, what can you do, what tools do you have)",
-              "requests to rephrase, translate or shorten a sentence the user gives",
-              "writing a tiny piece of code or a shell one-liner the user describes (no facts to look up)"]
+    topics = ["greetings, thanks, goodbyes and acknowledgements (hi, thanks, ok cool, got it, good night)",
+              "questions about the assistant itself (who are you, what can you do, what can you check)"]
     i = 0
     while have < n and i < 40:
         topic = topics[i % len(topics)]
