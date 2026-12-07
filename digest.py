@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Daily Feed for Trilium: big-tech engineering blogs, postmortems and Hugging Face Daily Papers. Stdlib only.
+
+Trilium layout (found by label, created if missing):
+  Daily Feed (#dailyFeedRoot)
+    Feed Item template (#feedTemplate, archived): promoted boolean "Keep" checkbox
+    2026-12-08 Tue (#feedDay=2026-12-08, book view)
+      one small note per item (#feedItem #kind=postmortem|blog|paper #pageUrl, ~template)
+Tick Keep on an item -> within 5 min it moves to Knowledge Base/Blogs (blogs, postmortems) or
+Knowledge Base/Papers (papers), upgraded to full article text / abstract + PDF. Days older than 14 days are deleted.
+
+  python3 digest.py --daily   service loop: keeps every 5 min, today's feed once it's past 07:00
+  python3 digest.py --once    build today's feed now (if missing) and process keeps
+  python3 digest.py --test    self-check
+"""
+import concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.parse
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import saver  # etapi(), fetch(), build(), attach_pdf(), label()
+import websearch_mcp as w
+
+FEEDS = {
+    "Cloudflare": "https://blog.cloudflare.com/rss/", "Netflix": "https://netflixtechblog.com/feed",
+    "Meta": "https://engineering.fb.com/feed/", "Google Cloud": "https://cloudblog.withgoogle.com/rss/",
+    "AWS Architecture": "https://aws.amazon.com/blogs/architecture/feed/",
+    "GitHub": "https://github.blog/engineering/feed/", "Stripe": "https://stripe.com/blog/feed.rss",
+    "Discord": "https://discord.com/blog/rss.xml", "Slack": "https://slack.engineering/feed/",
+    "Dropbox": "https://dropbox.tech/feed", "Airbnb": "https://medium.com/feed/airbnb-engineering",
+    "Spotify": "https://engineering.atspotify.com/feed/", "Pinterest": "https://medium.com/feed/pinterest-engineering",
+    "Shopify": "https://shopify.engineering/blog.atom", "Azure": "https://azure.microsoft.com/en-us/blog/feed/",
+    "Datadog": "https://www.datadoghq.com/blog/index.xml", "Fly.io": "https://fly.io/blog/feed.xml",
+    "Pragmatic Engineer": "https://newsletter.pragmaticengineer.com/feed", "OpenAI": "https://openai.com/news/rss.xml",
+    "Google DeepMind": "https://deepmind.google/blog/rss.xml", "Hugging Face": "https://huggingface.co/blog/feed.xml",
+}
+# ponytail: keyword heuristic; a title like "Incident.io integration" counts as a postmortem
+POSTMORTEM = re.compile(r"post-?mortem|incident|outage|root cause|disruption|degradation|what we learn|"
+                        r"lessons learned|went wrong", re.I)
+PER_FEED, N_PAPERS, WINDOW_DAYS, KEEP_DAYS, HOUR = 3, 10, 3, 14, 7
+STATE = os.environ.get("DIGEST_STATE", "/state/seen.json")
+KB = os.environ.get("TRILIUM_PARENT", "yXG361TkEjtn")  # Knowledge Base
+A = "{http://www.w3.org/2005/Atom}"
+etapi, label = saver.etapi, saver.label
+
+
+def log(*a):
+    print(dt.datetime.now().strftime("%F %T"), *a, flush=True)
+
+
+# ---------- sources ----------
+def lede(s, n=300):
+    s = re.sub(r"\s+", " ", w.strip_tags(re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", s or ""))).strip()
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " …"
+
+
+def parse_date(s):
+    s = (s or "").strip()
+    try:
+        d = email.utils.parsedate_to_datetime(s) if s[:1].isalpha() else dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_feed(data, source):
+    """RSS 2.0 or Atom bytes -> [{source, title, url, date, lede}]"""
+    root, out = ET.fromstring(data), []
+    for it in root.iter("item"):
+        out.append({"title": it.findtext("title"), "url": it.findtext("link"), "date": parse_date(it.findtext("pubDate")),
+                    "lede": lede(it.findtext("description") or it.findtext("{http://purl.org/rss/1.0/modules/content/}encoded"))})
+    for e in root.iter(A + "entry"):
+        links = e.findall(A + "link")
+        href = next((l.get("href") for l in links if l.get("rel", "alternate") == "alternate"), links[0].get("href") if links else "")
+        out.append({"title": e.findtext(A + "title"), "url": href,
+                    "date": parse_date(e.findtext(A + "published") or e.findtext(A + "updated")),
+                    "lede": lede(e.findtext(A + "summary") or e.findtext(A + "content"))})
+    return [dict(i, source=source, title=re.sub(r"\s+", " ", i["title"] or "").strip(), url=(i["url"] or "").strip())
+            for i in out if i["url"] and re.match(r"https?://", i["url"].strip())]
+
+
+def fetch_posts():
+    def one(kv):
+        try:
+            return parse_feed(saver.fetch(kv[1])[0], kv[0])
+        except Exception as e:
+            log(f"feed {kv[0]} failed: {e}")
+            return []
+    with cf.ThreadPoolExecutor(8) as ex:
+        return [i for items in ex.map(one, FEEDS.items()) for i in items]
+
+
+def pick_posts(posts, seen, now):
+    """Unseen posts from the last WINDOW_DAYS: postmortems first, then at most PER_FEED per source."""
+    fresh = sorted((p for p in posts if p["url"] not in seen and p["date"] and now - p["date"] < dt.timedelta(WINDOW_DAYS)),
+                   key=lambda p: p["date"], reverse=True)
+    for p in fresh:
+        p["kind"] = "postmortem" if POSTMORTEM.search(p["title"] + " " + p["lede"]) else "blog"
+    blogs, count = [], {}
+    for p in fresh:
+        if p["kind"] == "blog" and count.get(p["source"], 0) < PER_FEED:
+            count[p["source"]] = count.get(p["source"], 0) + 1
+            blogs.append(p)
+    return [p for p in fresh if p["kind"] == "postmortem"] + blogs
+
+
+def hf_papers(day, seen):
+    for d in (day - dt.timedelta(1), day - dt.timedelta(2)):  # yesterday; the day before if HF hasn't posted
+        papers = json.loads(saver.fetch(f"https://huggingface.co/api/daily_papers?date={d}&limit=100")[0])
+        if papers:
+            break
+    out = []
+    for p in sorted(papers, key=lambda p: -p["paper"].get("upvotes", 0)):
+        url = f"https://arxiv.org/abs/{p['paper']['id']}"
+        if url in seen:
+            continue
+        org = (p.get("organization") or {}).get("fullname", "")
+        out.append({"kind": "paper", "source": org or "Hugging Face Daily Papers", "url": url,
+                    "title": re.sub(r"\s+", " ", p["title"]).strip() + (f" [{org}]" if org else ""),
+                    "lede": lede(p["paper"].get("ai_summary") or p["paper"].get("summary"), 400),
+                    "upvotes": p["paper"].get("upvotes", 0), "github": p["paper"].get("githubRepo") or ""})
+        if len(out) == N_PAPERS:
+            break
+    return out
+
+
+# ---------- Trilium ----------
+def find(search, ancestor=None):
+    q = {"search": search, "limit": 50}
+    if ancestor:
+        q["ancestorNoteId"] = ancestor
+    return etapi("GET", "/notes?" + urllib.parse.urlencode(q))["results"]
+
+
+def create(parent, title, content="", type="text", labels=(), pos=None):
+    body = {"parentNoteId": parent, "title": title[:200], "type": type, "content": content}
+    if pos is not None:
+        body["notePosition"] = pos
+    note = etapi("POST", "/create-note", body)["note"]
+    for k, v in labels:
+        label(note["noteId"], k, v)
+    return note["noteId"]
+
+
+def ensure_layout():
+    """-> (feed root id, template id, papers folder id, blogs folder id)"""
+    root = (find("#dailyFeedRoot") or [{}])[0].get("noteId") or create(
+        "root", "Daily Feed", "<p>New posts and papers every morning. Tick <strong>Keep</strong> on an item to move it "
+        "into Knowledge Base (blogs → Blogs, papers → Papers). Days are deleted after 14 days.</p>",
+        labels=[("dailyFeedRoot", ""), ("sorted", ""), ("sortDirection", "desc"), ("iconClass", "bx bx-news")])
+    tpl = (find("#feedTemplate") or [{}])[0].get("noteId")
+    if not tpl:
+        tpl = create(root, "Feed Item template", labels=[("feedTemplate", ""), ("template", ""), ("archived", ""),
+                                                         ("label:keep", "promoted,alias=Keep,single,boolean")])
+    papers = (find("#kbPapers") or [{}])[0].get("noteId") or create(
+        KB, "Papers", labels=[("kbPapers", ""), ("kbCategory", "3"), ("iconClass", "bx bx-file")])
+    blogs = find("#clipperInbox", KB)[0]["noteId"]
+    return root, tpl, papers, blogs
+
+
+def item_html(i):
+    a = lambda u: f'<a href="{html.escape(u)}">{html.escape(u)}</a>' if re.match(r"https?://", u or "") else ""
+    meta = [html.escape(i["source"])] + ([i["date"].astimezone().strftime("%d %b")] if i.get("date") else [])
+    meta += [f"{i['upvotes']} upvotes"] if "upvotes" in i else []
+    body = f"<p><em>{' · '.join(meta)}</em></p><p>{html.escape(i['lede'])}</p><p>{a(i['url'])}</p>"
+    return body + (f"<p>Code: {a(i['github'])}</p>" if i.get("github") else "")
+
+
+ICON = {"postmortem": "bx bx-error-alt", "blog": "bx bx-globe", "paper": "bx bx-file"}
+MARK = {"postmortem": "🔥 ", "blog": "", "paper": "📄 "}
+
+
+def run_daily(today=None):
+    today = today or dt.date.today()
+    root, tpl, _, _ = ensure_layout()
+    if find(f'#feedDay="{today}"', root):
+        return log(f"feed for {today} already exists")
+    seen = json.load(open(STATE)) if os.path.exists(STATE) else []
+    seen_set, now = set(seen), dt.datetime.now(dt.timezone.utc)
+    items = pick_posts(fetch_posts(), seen_set, now) + hf_papers(today, seen_set)
+    day = create(root, today.strftime("%Y-%m-%d %a"), type="book",
+                 labels=[("feedDay", str(today)), ("iconClass", "bx bx-calendar")])
+    for n, i in enumerate(items):
+        title = MARK[i["kind"]] + (i["title"] if i["kind"] == "paper" else f"{i['source']}: {i['title']}")
+        nid = create(day, title, item_html(i), pos=10 * (n + 1), labels=[
+            ("feedItem", ""), ("kind", i["kind"]), ("pageUrl", i["url"]), ("iconClass", ICON[i["kind"]])])
+        etapi("POST", "/attributes", {"noteId": nid, "type": "relation", "name": "template", "value": tpl})
+    json.dump((seen + [i["url"] for i in items])[-5000:], open(STATE, "w"))
+    log(f"feed {today}: {sum(i['kind'] == 'postmortem' for i in items)} postmortems, "
+        f"{sum(i['kind'] == 'blog' for i in items)} posts, {sum(i['kind'] == 'paper' for i in items)} papers")
+    cutoff = str(today - dt.timedelta(KEEP_DAYS))
+    for old in find(f'#feedDay<"{cutoff}"', root):
+        etapi("DELETE", f"/notes/{old['noteId']}")  # kept items were moved out already
+        log(f"deleted old feed day {old['title']}")
+
+
+def process_keeps():
+    hits = [n for n in find("#feedItem #keep=true") if any(a["name"] == "keep" and a["value"] == "true" for a in n["attributes"])]
+    if not hits:
+        return
+    _, _, papers, blogs = ensure_layout()
+    for n in hits:
+        nid, attrs = n["noteId"], {a["name"]: a for a in n["attributes"] if a["noteId"] == n["noteId"]}
+        kind, url = attrs.get("kind", {}).get("value", "blog"), attrs.get("pageUrl", {}).get("value", "")
+        target = papers if kind == "paper" else blogs
+        try:  # upgrade to the full article / abstract + PDF; on failure keep the short version
+            b = saver.build(url)
+            etapi("PUT", f"/notes/{nid}/content", (f"<p><em>Kept from Daily Feed on {dt.date.today()}</em></p>" + b["content"]).encode(), "text/plain")
+            if b["pdf"]:
+                saver.attach_pdf(nid, b["pdf"], b["pdf_name"])
+        except Exception as e:
+            label(nid, "keepError", str(e)[:200])
+        etapi("POST", "/branches", {"noteId": nid, "parentNoteId": target})
+        for bid in n["parentBranchIds"]:
+            if not bid.startswith(target + "_"):
+                etapi("DELETE", f"/branches/{bid}")
+        for name in ("feedItem", "keep", "template"):
+            if name in attrs:
+                etapi("DELETE", f"/attributes/{attrs[name]['attributeId']}")
+        label(nid, "clipType", "page")
+        label(nid, "savedBy", "digest")
+        log(f"kept {n['title']} -> {'Papers' if target == papers else 'Blogs'}")
+
+
+def main():
+    if "--test" in sys.argv:
+        return test()
+    if "--once" in sys.argv:
+        run_daily()
+        return process_keeps()
+    while True:  # ponytail: one loop, 5-min polling; Trilium has no outbound webhooks for label changes
+        try:
+            process_keeps()
+            if dt.datetime.now().hour >= HOUR:
+                run_daily()  # no-op once today's note exists; a late start (reboot) still builds it
+        except Exception as e:
+            log(f"error: {e!r}")
+        time.sleep(300)
+
+
+def test():
+    rss = b"""<rss><channel><item><title>Oct 3 outage: root cause</title><link>https://ex.com/a</link>
+      <pubDate>Mon, 07 Dec 2026 01:00:00 GMT</pubDate><description>&lt;p&gt;We broke &lt;b&gt;DNS&lt;/b&gt;.&lt;/p&gt;</description></item>
+      <item><title>x</title><link>javascript:alert(1)</link></item></channel></rss>"""
+    atom = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>New  thing</title><link rel="alternate" href="https://ex.com/b"/>
+      <published>2026-12-06T10:00:00Z</published><summary>Hi</summary></entry></feed>"""
+    r, a = parse_feed(rss, "Ex"), parse_feed(atom, "Ex")
+    assert [i["url"] for i in r] == ["https://ex.com/a"] and r[0]["lede"] == "We broke DNS.", r
+    assert a[0]["title"] == "New thing" and a[0]["date"].day == 6, a
+    now = dt.datetime(2026, 12, 7, 12, tzinfo=dt.timezone.utc)
+    blogs = [dict(a[0], url=f"https://ex.com/{k}") for k in range(5)]
+    picked = pick_posts(blogs + r + [dict(a[0], url="https://ex.com/old", date=now - dt.timedelta(9))], {"https://ex.com/0"}, now)
+    assert picked[0]["kind"] == "postmortem" and len(picked) == 1 + PER_FEED, [p["url"] for p in picked]
+    h = item_html({"source": "<b>", "lede": "<script>", "url": "javascript:x", "github": "https://g.com/r"})
+    assert "<script>" not in h and "<b>" not in h and "javascript" not in h and 'href="https://g.com/r"' in h, h
+    assert lede("word " * 100, 20).endswith(" …")
+    print("ok")
+
+
+if __name__ == "__main__":
+    main()

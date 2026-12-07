@@ -58,6 +58,24 @@ services:
       driver: json-file
       options: {max-size: "1m", max-file: "2"}
 
+  digest:                            # digest.py: Daily Feed in Trilium + Keep -> Knowledge Base
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: digest
+    restart: unless-stopped
+    env_file: trilium.env
+    entrypoint: ["python3", "/app/digest.py", "--daily"]
+    healthcheck: {disable: true}
+    volumes:
+      - ./digest.py:/app/digest.py:ro
+      - ./saver.py:/app/saver.py:ro
+      - ./websearch_mcp.py:/app/websearch_mcp.py:ro
+      - ./state:/state                 # seen.json, a few KB written once a day
+      - /etc/localtime:/etc/localtime:ro
+    networks: [homelab]
+    logging:
+      driver: json-file
+      options: {max-size: "1m", max-file: "2"}
+
 networks:
   homelab:
     external: true

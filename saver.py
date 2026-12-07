@@ -21,11 +21,11 @@ PARENT = os.environ.get("TRILIUM_PARENT", "")
 MAX_BYTES = 50 * 2**20
 
 
-def etapi(method, path, body=None):
+def etapi(method, path, body=None, ctype=None):
     raw = isinstance(body, bytes)
     data = body if raw else json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(API + path, data, method=method, headers={
-        "Authorization": TOKEN, "Content-Type": "application/octet-stream" if raw else "application/json"})
+        "Authorization": TOKEN, "Content-Type": ctype or ("application/octet-stream" if raw else "application/json")})
     with urllib.request.urlopen(req, timeout=60) as r:
         out = r.read()
         return json.loads(out) if out and r.headers.get_content_type() == "application/json" else out
