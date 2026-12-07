@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily Feed for Trilium: big-tech engineering blogs, postmortems and Hugging Face Daily Papers. Stdlib only.
+"""Daily Feed for Trilium: Hacker News, Lobsters, SRE Weekly, Cloudflare, Hugging Face Daily Papers. Stdlib only.
 
 Trilium layout (found by label, created if missing):
   Daily Feed (#dailyFeedRoot)
@@ -20,23 +20,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import saver  # etapi(), fetch(), build(), attach_pdf(), label()
 import websearch_mcp as w
 
+# Curated sources instead of a company list: small companies surface through HN/Lobsters votes.
 FEEDS = {
-    "Cloudflare": "https://blog.cloudflare.com/rss/", "Netflix": "https://netflixtechblog.com/feed",
-    "Meta": "https://engineering.fb.com/feed/", "Google Cloud": "https://cloudblog.withgoogle.com/rss/",
-    "AWS Architecture": "https://aws.amazon.com/blogs/architecture/feed/",
-    "GitHub": "https://github.blog/engineering/feed/", "Stripe": "https://stripe.com/blog/feed.rss",
-    "Discord": "https://discord.com/blog/rss.xml", "Slack": "https://slack.engineering/feed/",
-    "Dropbox": "https://dropbox.tech/feed", "Airbnb": "https://medium.com/feed/airbnb-engineering",
-    "Spotify": "https://engineering.atspotify.com/feed/", "Pinterest": "https://medium.com/feed/pinterest-engineering",
-    "Shopify": "https://shopify.engineering/blog.atom", "Azure": "https://azure.microsoft.com/en-us/blog/feed/",
-    "Datadog": "https://www.datadoghq.com/blog/index.xml", "Fly.io": "https://fly.io/blog/feed.xml",
-    "OpenAI": "https://openai.com/news/rss.xml",
-    "Google DeepMind": "https://deepmind.google/blog/rss.xml", "Hugging Face": "https://huggingface.co/blog/feed.xml",
+    "Lobsters": "https://lobste.rs/t/devops,distributed,scaling,databases,networking.rss",
+    "SRE Weekly": "https://sreweekly.com/feed/",  # hand-picked incident writeups, weekly
+    "Cloudflare": "https://blog.cloudflare.com/rss/",  # always: best public outage writeups
 }
+CAP = {"Lobsters": 8, "SRE Weekly": 1, "Cloudflare": 3, "Hacker News": 12}  # non-postmortem posts per source per day
+HN_POINTS = 150
+# ponytail: domain blocklist for HN news/social noise; swap for a MiniCPM relevance check if it still lets junk in
+HN_SKIP = re.compile(r"(^|\.)(twitter|x|nytimes|wsj|bloomberg|reuters|theguardian|bbc|cnn|washingtonpost|newrepublic|apnews|"
+                     r"ft|economist|theverge|politico|axios|cnbc|youtube|reddit|tldrdailynews|nbcnews|foxnews|npr|"
+                     r"theatlantic|vox|businessinsider|forbes)\.(com|co\.uk|org|net)$")
 # ponytail: keyword heuristic; a title like "Incident.io integration" counts as a postmortem
 POSTMORTEM = re.compile(r"post-?mortem|incident|outage|root cause|disruption|degradation|what we learn|"
                         r"lessons learned|went wrong", re.I)
-PER_FEED, N_PAPERS, WINDOW_DAYS, KEEP_DAYS, HOUR = 3, 10, 3, 14, 7
+N_PAPERS, WINDOW_DAYS, KEEP_DAYS, HOUR = 10, 3, 14, 7
 STATE = os.environ.get("DIGEST_STATE", "/state/seen.json")
 KB = os.environ.get("TRILIUM_PARENT", "yXG361TkEjtn")  # Knowledge Base
 A = "{http://www.w3.org/2005/Atom}"
@@ -90,17 +89,34 @@ def fetch_posts():
 
 
 def pick_posts(posts, seen, now):
-    """Unseen posts from the last WINDOW_DAYS: postmortems first, then at most PER_FEED per source."""
+    """Unseen posts from the last WINDOW_DAYS: postmortems first, then at most CAP[source] per source."""
     fresh = sorted((p for p in posts if p["url"] not in seen and p["date"] and now - p["date"] < dt.timedelta(WINDOW_DAYS)),
                    key=lambda p: p["date"], reverse=True)
     for p in fresh:
-        p["kind"] = "postmortem" if POSTMORTEM.search(p["title"] + " " + p["lede"]) else "blog"
+        p["kind"] = "postmortem" if p["source"] == "SRE Weekly" or POSTMORTEM.search(p["title"] + " " + p["lede"]) else "blog"
     blogs, count = [], {}
     for p in fresh:
-        if p["kind"] == "blog" and count.get(p["source"], 0) < PER_FEED:
+        if p["kind"] == "blog" and count.get(p["source"], 0) < CAP.get(p["source"], 3):
             count[p["source"]] = count.get(p["source"], 0) + 1
             blogs.append(p)
     return [p for p in fresh if p["kind"] == "postmortem"] + blogs
+
+
+def hn_stories(now):
+    """HN stories over HN_POINTS from the last 24 h, minus news/social domains."""
+    since = int((now - dt.timedelta(1)).timestamp())
+    q = urllib.parse.urlencode({"tags": "story", "hitsPerPage": 100,
+                                "numericFilters": f"points>{HN_POINTS},created_at_i>{since}"})
+    out = []
+    for h in sorted(json.loads(saver.fetch("https://hn.algolia.com/api/v1/search?" + q)[0])["hits"], key=lambda h: -h["points"]):
+        thread = f"https://news.ycombinator.com/item?id={h['objectID']}"
+        url = h.get("url") or thread
+        if HN_SKIP.search(urllib.parse.urlparse(url).hostname or ""):
+            continue
+        out.append({"source": "Hacker News", "title": h["title"], "url": url,
+                    "date": dt.datetime.fromtimestamp(h["created_at_i"], dt.timezone.utc),
+                    "lede": f"{h['points']} points, {h.get('num_comments') or 0} comments", "thread": thread})
+    return out
 
 
 def hf_papers(day, seen):
@@ -169,6 +185,7 @@ def item_html(i):
     meta = [html.escape(i["source"])] + ([i["date"].astimezone().strftime("%d %b")] if i.get("date") else [])
     meta += [f"{i['upvotes']} upvotes"] if "upvotes" in i else []
     body = f"<p><em>{' · '.join(meta)}</em></p><p>{html.escape(i['lede'])}</p><p>{a(i['url'])}</p>"
+    body += f"<p>Discussion: {a(i['thread'])}</p>" if i.get("thread") and i["thread"] != i["url"] else ""
     return body + (f"<p>Code: {a(i['github'])}</p>" if i.get("github") else "")
 
 
@@ -187,7 +204,11 @@ def run_daily(today=None):
         return  # already built today
     seen = json.load(open(STATE)) if os.path.exists(STATE) else []
     seen_set, now = set(seen), dt.datetime.now(dt.timezone.utc)
-    items = pick_posts(fetch_posts(), seen_set, now) + hf_papers(today, seen_set)
+    try:
+        hn = hn_stories(now)
+    except Exception as e:
+        hn = log(f"hacker news failed: {e}") or []
+    items = pick_posts(fetch_posts() + hn, seen_set, now) + hf_papers(today, seen_set)
     day = create(root, today.strftime("%Y-%m-%d %a"), type="book",
                  labels=[("feedDay", str(today)), ("iconClass", "bx bx-calendar")])
     for n, i in enumerate(items):
@@ -256,7 +277,9 @@ def test():
     now = dt.datetime(2026, 12, 7, 12, tzinfo=dt.timezone.utc)
     blogs = [dict(a[0], url=f"https://ex.com/{k}") for k in range(5)]
     picked = pick_posts(blogs + r + [dict(a[0], url="https://ex.com/old", date=now - dt.timedelta(9))], {"https://ex.com/0"}, now)
-    assert picked[0]["kind"] == "postmortem" and len(picked) == 1 + PER_FEED, [p["url"] for p in picked]
+    assert picked[0]["kind"] == "postmortem" and len(picked) == 1 + 3, [p["url"] for p in picked]  # default cap 3
+    assert HN_SKIP.search("x.com") and HN_SKIP.search("www.nytimes.com") and not HN_SKIP.search("dropbox.com") \
+        and not HN_SKIP.search("ft.dev")
     h = item_html({"source": "<b>", "lede": "<script>", "url": "javascript:x", "github": "https://g.com/r"})
     assert "<script>" not in h and "<b>" not in h and "javascript" not in h and 'href="https://g.com/r"' in h, h
     assert lede("word " * 100, 20).endswith(" …")
