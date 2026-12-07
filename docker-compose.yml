@@ -49,6 +49,7 @@ services:
     restart: unless-stopped
     env_file: trilium.env            # TRILIUM_TOKEN=..., optional TRILIUM_PARENT=<noteId>
     entrypoint: ["python3", "/app/saver.py"]
+    healthcheck: {disable: true}     # the image's check probes llama-server
     volumes:
       - ./saver.py:/app/saver.py:ro
       - ./websearch_mcp.py:/app/websearch_mcp.py:ro
