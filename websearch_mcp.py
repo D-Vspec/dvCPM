@@ -84,15 +84,20 @@ def arxiv(paper_id):
             f"https://arxiv.org/abs/{paper_id}\n\nAbstract: {f('a:summary')}")
 
 
+# Without this, MiniCPM-1B often answered "the web_lookup function was used to..." instead of the summary
+# (web UI chat; replayed: meta answers 3/5 -> 0/5).
+NUDGE = "\n\n(Tool output above. Now answer the user's request directly from it, e.g. write the summary.)"
+
+
 def call(name, args):
     if name != "lookup":
         raise ValueError(f"unknown tool {name}")
     kind, arg = route(args.get("query") or args.get("url") or "")
     if kind == "arxiv":
-        return arxiv(arg)
+        return arxiv(arg) + NUDGE
     if kind == "url":
-        return page_text(get(arg))
-    return wiki_search(arg)
+        return page_text(get(arg)) + NUDGE
+    return wiki_search(arg) + NUDGE
 
 
 def handle(msg):
