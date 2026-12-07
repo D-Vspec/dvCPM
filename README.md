@@ -122,6 +122,14 @@ How it gets the data:
 
 `stack.env` keys: `JELLYFIN_API_KEY`, `IMMICH_API_KEY` (an admin key, needed for statistics), `UPTIME_KUMA_API_KEY`, `QBIT_USER`/`QBIT_PASS`, `NAVIDROME_USER`/`NAVIDROME_PASS`.
 
+### Eval (`eval/`)
+
+`eval/cases.py` holds 122 held-out questions, about 8–10 per tool plus no-tool and two-tool questions. `eval/run.py --url … --label …` sends each one with the 13 tool definitions in `eval/tools.json`, answers tool calls with `train/fakes.py` output, and scores tool choice, argument, answer facts and narration. Run it on the laptop GPU with the same GGUF and flags as the Pi; the full set takes about 30 s.
+
+Baseline (base model, 13 tools, 2026-12-07): **tool choice 45%, argument 65%, answer 39%, narration 5%**, and 2 of 18 no-tool prompts got a tool call. There are two main failure modes:
+- **No tool call:** it answers "I don't have access to…" for library, music and web questions (8 of 12 for `media_library`, 6 of 8 for `web_lookup`).
+- **Defaulting to `system_status`:** it picks it for container and service-health questions.
+
 To debug a tool on the Pi: `docker exec stack-info python3 /app/stack.py --call media_library '{"title": "x"}'`.
 
 ## Saving to Trilium (`trilium_save`)
