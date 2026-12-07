@@ -22,7 +22,7 @@ How the always-on MiniCPM setup on the Raspberry Pi works, how to run it, and wh
  browser (LAN: http://dvpi.local:8082, tailnet: https://dvpi-1.tailaae134.ts.net)
     │  API key (LLAMA_API_KEY) required for API and tools
     ▼
-┌─ minicpm (llama.cpp server, port 8082→8080) ─────────────────────────────┐
+┌─ minicpm (llama.cpp server, 8080; host 8082 via chat-proxy) ─────────────────────────────┐
 │  model: MiniCPM5-1B Q8_0, 16k context, thinking off, replies ≤ 600 tokens │
 │  built-in tools: read_file, file_glob_search, grep_search (read-only)     │
 │    sees: /data (= ~/files), /mnt/data (media pool) minus /mnt/data/immich │

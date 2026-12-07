@@ -17,12 +17,13 @@
 #     trilium.env (gitignored). Keep the token out of this container: read_file can read any file here.
 # Tools on a LAN address require an API key: LLAMA_API_KEY in .env (gitignored). Enter it in
 # Llama Chat's settings.
+# Type /pi (or /stats) in the chat for instant Pi stats without the model (chat-proxy below).
 services:
   minicpm:
     image: ghcr.io/ggml-org/llama.cpp:server
     container_name: minicpm
     restart: unless-stopped          # 24/7: comes back after reboots and crashes
-    ports: ["8082:8080"]
+    expose: ["8080"]                 # reached through chat-proxy (host port 8082) and by digest
     env_file: .env
     volumes:
       - /home/dvpi/work/models:/models:ro
@@ -44,6 +45,20 @@ services:
     logging:                         # SD card: cap container logs
       driver: json-file
       options: {max-size: "5m", max-file: "2"}
+
+  chat-proxy:                        # chatproxy.py: port 8082 -> minicpm, but "/pi" or "/stats" is answered
+    image: ghcr.io/ggml-org/llama.cpp:server   # from stack-info directly (works even when the Pi is pegged)
+    container_name: chat-proxy
+    restart: unless-stopped
+    ports: ["8082:8000"]
+    env_file: .env                   # LLAMA_API_KEY: /pi requires the same key as the chat
+    entrypoint: ["python3", "/app/chatproxy.py"]
+    healthcheck: {disable: true}
+    volumes:
+      - ./chatproxy.py:/app/chatproxy.py:ro
+    logging:
+      driver: json-file
+      options: {max-size: "1m", max-file: "2"}
 
   trilium-saver:                     # saver.py; reuses the llama.cpp image for its python3 (no extra pull)
     image: ghcr.io/ggml-org/llama.cpp:server
