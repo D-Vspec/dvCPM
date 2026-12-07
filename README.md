@@ -125,7 +125,15 @@ How it gets the data:
 
 `stack.env` keys: `JELLYFIN_API_KEY`, `IMMICH_API_KEY` (an admin key, needed for statistics), `UPTIME_KUMA_API_KEY`, `QBIT_USER`/`QBIT_PASS`, `NAVIDROME_USER`/`NAVIDROME_PASS`.
 
-### Eval (`eval/`)
+### LoRA adapters
+
+Trained on the laptop (`train/`), archived on the Pi in `~/work/models/adapters/` as
+`minicpm-stack-lora-vN.gguf` (what llama-server loads) plus `minicpm-stack-lora-vN-peft/` (the PEFT folder, for
+merging into one GGUF later). `~/work/models/minicpm-stack-lora.gguf` is a symlink to the active version:
+`ln -sfn adapters/minicpm-stack-lora-vN.gguf ~/work/models/minicpm-stack-lora.gguf && docker compose restart minicpm`.
+The adapter costs ~10% generation and ~25% prompt speed on the Pi; merge it into the model once a version is final.
+
+## Eval (`eval/`)
 
 `eval/cases.py` holds 122 held-out questions, about 8–10 per tool plus no-tool and two-tool questions. `eval/run.py --url … --label …` sends each one with the 13 tool definitions in `eval/tools.json`, answers tool calls with `train/fakes.py` output, and scores tool choice, argument, answer facts and narration. Run it on the laptop GPU with the same GGUF and flags as the Pi; the full set takes about 30 s.
 
