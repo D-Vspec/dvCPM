@@ -27,7 +27,7 @@ How the always-on MiniCPM setup on the Raspberry Pi works, how to run it, and wh
 │  built-in tools: read_file, file_glob_search, grep_search (read-only)     │
 │    sees: /data (= ~/files), /mnt/data (media pool) minus /mnt/data/immich │
 │  MCP servers (stdio, spawned by llama-server):                            │
-│    "web"     websearch_mcp.py            → web_lookup, web_summarize      │
+│    "web"     websearch_mcp.py            → web_lookup                     │
 │    "trilium" websearch_mcp.py --trilium  → trilium_save ──┐               │
 └───────────────────────────────────────────────────────────┼───────────────┘
                                                             │ POST /save {url}
@@ -48,7 +48,7 @@ All three containers use the `ghcr.io/ggml-org/llama.cpp:server` image (arm64). 
 |---|---|
 | `docker-compose.yml` | The three services, mounts, networks and llama-server flags. Its header comments explain each mount. |
 | `mcp.json` | MCP server list for llama-server: `web` and `trilium` (both run `websearch_mcp.py`). |
-| `websearch_mcp.py` | Stdlib-only MCP server (JSON-RPC over stdio). It has the `lookup` and `summarize` tools; with `--trilium` it serves only a `save` tool that forwards to the sidecar. |
+| `websearch_mcp.py` | Stdlib-only MCP server (JSON-RPC over stdio). It has the `lookup` tool (search, links, summaries; `summarize` was merged into it); with `--trilium` it serves only a `save` tool that forwards to the sidecar. |
 | `saver.py` | trilium-saver sidecar: `POST /save` turns a link into a note. Also a library: `build()` (fetch and clean a page or paper), `attach_pdf()`, `etapi()`, `own_label_note()`. |
 | `digest.py` | Daily Feed service: feeds, ranking, Trilium notes, summaries, Keep processing, 14-day retention. |
 | `.env` | **Gitignored.** `LLAMA_API_KEY=…`, used by minicpm and digest. |
@@ -71,7 +71,6 @@ Model file on the Pi: `~/work/models/MiniCPM5-1B-Q8_0.gguf` (1.15 GB; SHA256 `0d
 | Tool name in chat | Source | What it does |
 |---|---|---|
 | `web_lookup` | `websearch_mcp.py` `lookup` | The code routes it: an arXiv link or ID returns the abstract (arXiv API); any other URL returns the page text (6,000 characters at most); anything else is a Wikipedia search (4 article intros). |
-| `web_summarize` | `websearch_mcp.py` `summarize` | Same fetch as above. It exists because the model refused "summarise <link>" with "no summarize function" when only `lookup` was available. |
 | `trilium_save` | `websearch_mcp.py --trilium` → `saver.py` | Saves a link to Trilium (see below). |
 | `read_file`, `file_glob_search`, `grep_search` | llama.cpp built-ins (`--tools`) | Read-only file access inside the container. |
 

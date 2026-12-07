@@ -10,8 +10,8 @@
 #     (same path as on the Pi) minus immich/ (photos + DB dumps with password hashes/API keys).
 #     Never mount a folder holding secrets (~/work: .env, backups; ~/notes: trilium session secret):
 #     web_lookup could leak them via prompt injection.
-#   - MCP "web": web_lookup (URL -> page text, arXiv link/ID -> abstract, else Wikipedia search) and
-#     web_summarize (same fetch, named for summary requests), from websearch_mcp.py.
+#   - MCP "web": web_lookup (URL -> page text, arXiv link/ID -> abstract, else Wikipedia search; also
+#     the tool for summarizing links), from websearch_mcp.py.
 #   - MCP "trilium": trilium_save (link -> Trilium note; arXiv/PDF links get the PDF attached). It only
 #     forwards the link to the trilium-saver sidecar below, which holds the Trilium token in
 #     trilium.env (gitignored). Keep the token out of this container: read_file can read any file here.
