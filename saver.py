@@ -46,9 +46,13 @@ KEEP = r"p|h[1-6]|ul|ol|li|blockquote|pre|code|em|strong|b|i|br|a|table|tr|td|th
 
 def clean_html(page, base):
     """Main content as HTML with only KEEP tags and no attributes except http(s) link targets (no scripts/XSS)."""
-    m = (re.search(r"(?is)<article\b.*?</article>", page) or re.search(r"(?is)<main\b.*?</main>", page)
-         or re.search(r"(?is)<body\b.*?</body>", page))
-    s = m.group(0) if m else page
+    # the <article>/<main> with the most text: pages like the HF blog have many small <article> cards
+    text_len = lambda h: len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip())
+    blocks = re.findall(r"(?is)<article\b.*?</article>|<main\b.*?</main>", page)
+    best = max(blocks, key=text_len, default="")
+    if text_len(best) < 1000:
+        best = (re.findall(r"(?is)<body\b.*?</body>", page) or [page])[0]
+    s = best
     s = re.sub(r"(?is)<!--.*?-->|<(script|style|noscript|svg|nav|header|footer|aside|form|iframe|button)\b[^>]*>.*?</\1>", "", s)
 
     def tag(m):
@@ -61,7 +65,7 @@ def clean_html(page, base):
             return f'<a href="{html.escape(href)}">' if re.match(r"https?://", href) else "<a>"
         return f"<{close}{name}>"
 
-    s = re.sub(r"(?s)<(/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>", tag, s)
+    s = re.sub(r"""(?s)<(/?)([a-zA-Z][a-zA-Z0-9]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>""", tag, s)  # ">" may sit in quotes
     return re.sub(r"\s*\n\s*", "\n", s).strip()[:500_000]
 
 
@@ -163,6 +167,10 @@ def test():
             '<script>x()</script><img src=x onerror=alert(1)><navbar-thing>kept</navbar-thing></article></body></html>')
     got = clean_html(page, "https://ex.com/post/")
     assert got == '<h1>Post</h1><p>Hi <a href="https://ex.com/b">link</a> <a>bad</a></p>kept', got
+    assert clean_html('<body><h1 class="[&>a]:hidden">T</h1></body>', "https://ex.com/") == "<h1>T</h1>"
+    card = "<article><p>Image-Text-to-Text • 28B</p></article>"
+    post = "<main><h1>Real post</h1><p>" + "words " * 300 + "</p></main>"
+    assert clean_html(f"<body>{card}{post}</body>", "https://ex.com/").startswith("<h1>Real post</h1>")
     print("ok")
 
 
