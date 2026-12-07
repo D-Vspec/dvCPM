@@ -293,18 +293,31 @@ def music_library(query=None):
             "Recently added albums: " + "; ".join(f"{a.get('name')} by {a.get('artist')}" for a in new))
 
 
+RELEASE_JUNK = re.compile(r"[\s.\-_]*(\[|\(|\b(\d{3,4}p|4K|UHD|WEB(-?DL|Rip)?|Blu-?Ray|BDRip|HDTV|DVDRip|x26[45]|H\.?26[45]|"
+                          r"HEVC|AVC|AAC|DDP?5\.1|REPACK|PROPER|10bit|HDR)\b).*$", re.I)
+
+
+def torrent_title(name):
+    """'[Erai-raws] Dragon Ball Super - 07 (REPACK) [1080p' -> 'Dragon Ball Super - 07': release junk confuses the 1B model"""
+    n = RELEASE_JUNK.sub("", re.sub(r"^(\[[^\]]*\]\s*)+", "", name))
+    n = re.sub(r"(?<=\w)[._](?=\w)", " ", n).strip(" -._")
+    return (n or name)[:60]
+
+
 def qbit_torrents(torrents):
     down = [t for t in torrents if t["state"] in ("downloading", "stalledDL", "metaDL", "forcedDL", "queuedDL")]
     seed = [t for t in torrents if t["state"] in ("uploading", "stalledUP", "forcedUP")]
     lines = [f"qBittorrent: {len(down)} downloading, {len(seed)} seeding"]
     for t in sorted(down, key=lambda t: -t["progress"]):
         eta = "unknown" if t["eta"] >= 8640000 else duration(t["eta"])
-        lines.append(f"- {t['name'][:70]}: {100 * t['progress']:.0f}% of {size(t['size'])}, "
+        lines.append(f"- {torrent_title(t['name'])}: {100 * t['progress']:.0f}% of {size(t['size'])}, "
                      f"{size(t['dlspeed'])}/s, ETA {eta}" + (" (stalled)" if t["state"] == "stalledDL" else ""))
     if seed:  # names too, or the model invents them for "which torrents are seeding"
-        top = sorted(seed, key=lambda t: -t.get("upspeed", 0))[:10]
-        lines.append("Seeding: " + "; ".join(f"{t['name'][:60]} ({size(t['size'])}, ratio {t.get('ratio', 0):.2f})" for t in top)
-                     + (f"; and {len(seed) - 10} more" if len(seed) > 10 else ""))
+        lines.append("Seeding:")
+        lines += [f"- {torrent_title(t['name'])} ({size(t['size'])}, ratio {t.get('ratio', 0):.2f})"
+                  for t in sorted(seed, key=lambda t: -t.get("upspeed", 0))[:10]]
+        if len(seed) > 10:
+            lines.append(f"- and {len(seed) - 10} more")
     return "\n".join(lines)
 
 
@@ -513,7 +526,7 @@ def test():
     assert specific("Jellyfin") is None and specific("my movies") is None and specific("navidrome library") is None
     assert specific("Saltmarsh") == "Saltmarsh" and specific("The Office") == "The Office" and specific("") is None
     q = qbit_torrents([{"name": "A", "state": "stalledUP", "size": 2 ** 30, "ratio": 1.5, "upspeed": 0}])
-    assert "1 seeding" in q and "Seeding: A (1.0 GB, ratio 1.50)" in q, q
+    assert "1 seeding" in q and "Seeding:\n- A (1.0 GB, ratio 1.50)" in q, q
     h = deque([(1, "before", 3.0), (2, "busy1", 380.0), (3, "busy2", 350.0)])
     assert quiet_snapshot(h) == ("before", "")
     assert quiet_snapshot(deque([(1, "busy", 390.0)]))[1].startswith("(MiniCPM has been busy")
@@ -559,7 +572,12 @@ def test():
 
     q = qbit_torrents([{"name": "A", "state": "downloading", "progress": 0.5, "size": 2 << 30, "dlspeed": 3 << 20, "eta": 700},
                        {"name": "B", "state": "stalledUP", "progress": 1, "size": 1, "dlspeed": 0, "eta": 8640000}])
-    assert q == "qBittorrent: 1 downloading, 1 seeding\n- A: 50% of 2.0 GB, 3 MB/s, ETA 12 min\nSeeding: B (1 B, ratio 0.00)", q
+    assert q == "qBittorrent: 1 downloading, 1 seeding\n- A: 50% of 2.0 GB, 3 MB/s, ETA 12 min\nSeeding:\n- B (1 B, ratio 0.00)", q
+    for raw, want in (("[Erai-raws] Dragon Ball Super: Beerus - 07 (REPACK) [1080p C", "Dragon Ball Super: Beerus - 07"),
+                      ("Hells Kitchen US S25E10 1080p WEB H264-HOTDOGWATER", "Hells Kitchen US S25E10"),
+                      ("Abbott Elementary S06E07 1080p WEB H264-CAKES", "Abbott Elementary S06E07"),
+                      ("The.Quiet.Ward.2160p.BluRay.HEVC", "The Quiet Ward"), ("Ember Valley.S02.BluRay.x265", "Ember Valley S02")):
+        assert torrent_title(raw) == want, (raw, torrent_title(raw))
     assert navidrome_playing({"status": "ok"}) == "Navidrome: nobody listening"
     k = kuma_text('# HELP\nmonitor_status{monitor_name="Jellyfin",monitor_type="http"} 1\n'
                   'monitor_status{monitor_name="Vault",monitor_type="http"} 0\n')
