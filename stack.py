@@ -283,6 +283,7 @@ def music_text(r, query):
 
 
 def music_library(query=None):
+    query = specific(query)
     if query:
         return music_text(subsonic("search3", query=query, songCount=5, albumCount=3, artistCount=3), query)
     scan = subsonic("getScanStatus").get("scanStatus", {})
@@ -294,12 +295,16 @@ def music_library(query=None):
 
 def qbit_torrents(torrents):
     down = [t for t in torrents if t["state"] in ("downloading", "stalledDL", "metaDL", "forcedDL", "queuedDL")]
-    seeding = sum(t["state"] in ("uploading", "stalledUP", "forcedUP") for t in torrents)
-    lines = [f"qBittorrent: {len(down)} downloading, {seeding} seeding"]
+    seed = [t for t in torrents if t["state"] in ("uploading", "stalledUP", "forcedUP")]
+    lines = [f"qBittorrent: {len(down)} downloading, {len(seed)} seeding"]
     for t in sorted(down, key=lambda t: -t["progress"]):
         eta = "unknown" if t["eta"] >= 8640000 else duration(t["eta"])
         lines.append(f"- {t['name'][:70]}: {100 * t['progress']:.0f}% of {size(t['size'])}, "
                      f"{size(t['dlspeed'])}/s, ETA {eta}" + (" (stalled)" if t["state"] == "stalledDL" else ""))
+    if seed:  # names too, or the model invents them for "which torrents are seeding"
+        top = sorted(seed, key=lambda t: -t.get("upspeed", 0))[:10]
+        lines.append("Seeding: " + "; ".join(f"{t['name'][:60]} ({size(t['size'])}, ratio {t.get('ratio', 0):.2f})" for t in top)
+                     + (f"; and {len(seed) - 10} more" if len(seed) > 10 else ""))
     return "\n".join(lines)
 
 
@@ -385,7 +390,17 @@ def recent(items):
             (f"{k} ({len(g)} new episodes)" if len(g) > 1 else item_name(g[0])) for k, g in groups.items()][:10]
 
 
+# "how many shows in jellyfin" -> the 1B model passes title="Jellyfin": treat non-titles as a totals request
+GENERIC = re.compile(r"(my |the |all |whole |entire )*(jellyfin|navidrome|plex|library|libraries|media|movies?|films?|shows?|"
+                     r"tv|series|episodes?|music|songs?|tracks?|albums?|artists?|everything|all|totals?)( library| server)?", re.I)
+
+
+def specific(title):
+    return None if not title or GENERIC.fullmatch(title.strip(" ?.!'\"")) else title
+
+
 def media_library(title=None):
+    title = specific(title)
     if not title:
         c = jf("/Items/Counts")
         latest = jf("/Items?" + urllib.parse.urlencode({"SortBy": "DateCreated", "SortOrder": "Descending", "Recursive": "true",
@@ -495,6 +510,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def test():
+    assert specific("Jellyfin") is None and specific("my movies") is None and specific("navidrome library") is None
+    assert specific("Saltmarsh") == "Saltmarsh" and specific("The Office") == "The Office" and specific("") is None
+    q = qbit_torrents([{"name": "A", "state": "stalledUP", "size": 2 ** 30, "ratio": 1.5, "upspeed": 0}])
+    assert "1 seeding" in q and "Seeding: A (1.0 GB, ratio 1.50)" in q, q
     h = deque([(1, "before", 3.0), (2, "busy1", 380.0), (3, "busy2", 350.0)])
     assert quiet_snapshot(h) == ("before", "")
     assert quiet_snapshot(deque([(1, "busy", 390.0)]))[1].startswith("(MiniCPM has been busy")
@@ -540,7 +559,7 @@ def test():
 
     q = qbit_torrents([{"name": "A", "state": "downloading", "progress": 0.5, "size": 2 << 30, "dlspeed": 3 << 20, "eta": 700},
                        {"name": "B", "state": "stalledUP", "progress": 1, "size": 1, "dlspeed": 0, "eta": 8640000}])
-    assert q == "qBittorrent: 1 downloading, 1 seeding\n- A: 50% of 2.0 GB, 3 MB/s, ETA 12 min", q
+    assert q == "qBittorrent: 1 downloading, 1 seeding\n- A: 50% of 2.0 GB, 3 MB/s, ETA 12 min\nSeeding: B (1 B, ratio 0.00)", q
     assert navidrome_playing({"status": "ok"}) == "Navidrome: nobody listening"
     k = kuma_text('# HELP\nmonitor_status{monitor_name="Jellyfin",monitor_type="http"} 1\n'
                   'monitor_status{monitor_name="Vault",monitor_type="http"} 0\n')

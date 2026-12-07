@@ -147,7 +147,11 @@ def media_activity(r):
                  "state": r.choice(["downloading", "downloading", "stalledDL"]), "progress": r.random(),
                  "size": int(r.uniform(0.7, 30) * GB), "dlspeed": int(r.uniform(0, 12) * MB), "eta": r.choice([300, 1800, 7200, 30000, 8640000])}
                 for _ in range(r.choice([0, 0, 1, 2, 3]))]
-    torrents += [{"name": "x", "state": "stalledUP", "progress": 1, "size": 1, "dlspeed": 0, "eta": 8640000}] * r.randint(0, 6)
+    torrents += [{"name": f"{r.choice(SHOWS + MOVIES)}.{r.choice(['S01', 'S02', 'S03', '2019', '2024', '1080p', '2160p'])}."
+                          f"{r.choice(['WEB-DL', 'BluRay', 'WEBRip'])}.{r.choice(['x265', 'x264', 'HEVC'])}",
+                  "state": r.choice(["stalledUP", "stalledUP", "uploading"]), "progress": 1, "size": int(r.uniform(0.7, 40) * GB),
+                  "dlspeed": 0, "eta": 8640000, "ratio": round(r.uniform(0.05, 4.5), 2),
+                  "upspeed": r.choice([0, 0, int(r.uniform(10, 900) * 1024)])} for _ in range(r.randint(0, 6))]
     parts = [stack.jellyfin_sessions(sessions), stack.navidrome_playing({"nowPlaying": {"entry": playing}}),
              stack.qbit_torrents(torrents)]
     if r.random() < 0.05:
