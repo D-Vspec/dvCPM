@@ -1,6 +1,6 @@
 # MiniCPM5-1B on llama.cpp. Web UI + OpenAI/Anthropic API at http://dvpi.local:8082 (LAN) and
 # https://dvpi-1.tailaae134.ts.net (tailnet only: `tailscale serve --bg --https=443 http://127.0.0.1:8082`).
-# Full write-up: docs/minicpm/README.md. Deploy: rsync this dir to ~/work/llm on the Pi, then `docker compose up -d` there.
+# Full write-up: README.md. Deploy: rsync this repo to ~/work/llm on the Pi, then `docker compose up -d` there.
 # Model file: ~/work/models/MiniCPM5-1B-Q8_0.gguf (Q8_0: ~2x F16 speed, no measurable quality loss).
 #
 # Tools (Llama Chat agent mode):
