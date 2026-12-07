@@ -195,7 +195,10 @@ def jellyfin_sessions(sessions):
 
 
 def navidrome_playing(resp):
-    entries = resp["subsonic-response"].get("nowPlaying", {}).get("entry", [])
+    r = resp["subsonic-response"]
+    if r.get("status") == "failed":
+        raise RuntimeError(r.get("error", {}).get("message", "request failed"))
+    entries = r.get("nowPlaying", {}).get("entry", [])
     if not entries:
         return "Navidrome: nobody listening"
     return "Navidrome: " + "; ".join(f"{e.get('username')} listening to \"{e.get('title')}\" by {e.get('artist')} "
@@ -454,7 +457,8 @@ def test():
     q = qbit_torrents([{"name": "A", "state": "downloading", "progress": 0.5, "size": 2 << 30, "dlspeed": 3 << 20, "eta": 700},
                        {"name": "B", "state": "stalledUP", "progress": 1, "size": 1, "dlspeed": 0, "eta": 8640000}])
     assert q == "qBittorrent: 1 downloading, 1 seeding\n- A: 50% of 2.0 GB, 3 MB/s, ETA 12 min", q
-    assert navidrome_playing({"subsonic-response": {}}) == "Navidrome: nobody listening"
+    assert navidrome_playing({"subsonic-response": {"status": "ok"}}) == "Navidrome: nobody listening"
+    assert section("Navidrome", lambda: navidrome_playing({"subsonic-response": {"status": "failed", "error": {"message": "Wrong username or password"}}})).endswith("Wrong username or password)")
     k = kuma_text('# HELP\nmonitor_status{monitor_name="Jellyfin",monitor_type="http"} 1\n'
                   'monitor_status{monitor_name="Vault",monitor_type="http"} 0\n')
     assert k == "Uptime Kuma: 1 of 2 monitors up; Vault is DOWN", k
