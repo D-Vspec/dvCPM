@@ -13,7 +13,7 @@ Knowledge Base/Papers (papers), upgraded to full article text / abstract + PDF. 
   python3 digest.py --once    build today's feed now (if missing) and process keeps
   python3 digest.py --test    self-check
 """
-import concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.parse
+import concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -134,6 +134,7 @@ def hf_papers(day, seen):
         out.append({"kind": "paper", "source": org or "Hugging Face Daily Papers", "url": url,
                     "title": re.sub(r"\s+", " ", p["title"]).strip() + (f" [{org}]" if org else ""),
                     "lede": lede(p["paper"].get("ai_summary") or p["paper"].get("summary"), 400),
+                    "text": p["paper"].get("summary") or "",
                     "upvotes": p["paper"].get("upvotes", 0), "github": p["paper"].get("githubRepo") or ""})
         if len(out) == N_PAPERS:
             break
@@ -184,9 +185,48 @@ def item_html(i):
     a = lambda u: f'<a href="{html.escape(u)}">{html.escape(u)}</a>' if re.match(r"https?://", u or "") else ""
     meta = [html.escape(i["source"])] + ([i["date"].astimezone().strftime("%d %b")] if i.get("date") else [])
     meta += [f"{i['upvotes']} upvotes"] if "upvotes" in i else []
-    body = f"<p><em>{' · '.join(meta)}</em></p><p>{html.escape(i['lede'])}</p><p>{a(i['url'])}</p>"
+    body = f"<p><em>{' · '.join(meta)}</em></p>"
+    body += f"<p><strong>Summary (MiniCPM):</strong> {html.escape(i['summary'])}</p>" if i.get("summary") else ""
+    body += f"<p>{html.escape(i['lede'])}</p><p>{a(i['url'])}</p>"
     body += f"<p>Discussion: {a(i['thread'])}</p>" if i.get("thread") and i["thread"] != i["url"] else ""
     return body + (f"<p>Code: {a(i['github'])}</p>" if i.get("github") else "")
+
+
+LLM = os.environ.get("MINICPM_URL", "http://minicpm:8080/v1/chat/completions")
+PROMPT = ("You summarize articles for a busy software engineer. In 2-3 plain sentences say what the article is "
+          "about and the key takeaway (for an incident: what broke and why). No preamble, no lists.")
+
+
+def article_text(i):
+    """Text to summarize: the abstract for papers, else the page's text; the feed lede if the page can't be read."""
+    if i.get("text"):
+        return i["text"]
+    try:
+        data, ctype = saver.fetch(i["url"])
+        if ctype in ("text/html", "application/xhtml+xml"):
+            return w.page_text(data.decode("utf-8", "replace"))[:4000]
+    except Exception:
+        pass
+    return i["lede"]
+
+
+def summarize(i):
+    """2-3 sentence MiniCPM summary, or "" (model busy/down, or nothing to read)."""
+    text = article_text(i)
+    if len(text) < 200:
+        return ""
+    body = {"messages": [{"role": "system", "content": PROMPT},
+                         {"role": "user", "content": f"Title: {i['title']}\n\n{text}"}],
+            "max_tokens": 150, "temperature": 0.3}
+    req = urllib.request.Request(LLM, json.dumps(body).encode(), {
+        "Content-Type": "application/json", "Authorization": "Bearer " + os.environ.get("LLAMA_API_KEY", "")})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            out = json.load(r)["choices"][0]["message"]["content"] or ""
+    except Exception as e:
+        log(f"summary failed for {i['url']}: {e}")
+        return ""
+    return re.sub(r"^\s*(\*\*)?summary(\*\*)?:?\s*", "", re.sub(r"\s+", " ", out), flags=re.I).strip()
 
 
 ICON = {"postmortem": "bx bx-error-alt", "blog": "bx bx-globe", "paper": "bx bx-file"}
@@ -213,12 +253,19 @@ def run_daily(today=None):
                  labels=[("feedDay", str(today)), ("iconClass", "bx bx-calendar")])
     for n, i in enumerate(items):
         title = MARK[i["kind"]] + (i["title"] if i["kind"] == "paper" else f"{i['source']}: {i['title']}")
-        nid = create(day, title, item_html(i), pos=10 * (n + 1), labels=[
+        i["nid"] = nid = create(day, title, item_html(i), pos=10 * (n + 1), labels=[
             ("feedItem", ""), ("kind", i["kind"]), ("pageUrl", i["url"]), ("iconClass", ICON[i["kind"]])])
         etapi("POST", "/attributes", {"noteId": nid, "type": "relation", "name": "template", "value": tpl})
     json.dump((seen + [i["url"] for i in items])[-5000:], open(STATE, "w"))
     log(f"feed {today}: {sum(i['kind'] == 'postmortem' for i in items)} postmortems, "
         f"{sum(i['kind'] == 'blog' for i in items)} posts, {sum(i['kind'] == 'paper' for i in items)} papers")
+    done = 0
+    for i in items:  # notes are already visible; summaries fill in at ~25 s each (-np 1: chat waits meanwhile)
+        i["summary"] = summarize(i)
+        if i["summary"]:
+            etapi("PUT", f"/notes/{i['nid']}/content", item_html(i).encode(), "text/plain")
+            done += 1
+    log(f"summaries: {done}/{len(items)}")
 
 
 def process_keeps():
@@ -232,7 +279,9 @@ def process_keeps():
         target = papers if kind == "paper" else blogs
         try:  # upgrade to the full article / abstract + PDF; on failure keep the short version
             b = saver.build(url)
-            etapi("PUT", f"/notes/{nid}/content", (f"<p><em>Kept from Daily Feed on {dt.date.today()}</em></p>" + b["content"]).encode(), "text/plain")
+            card = etapi("GET", f"/notes/{nid}/content").decode()  # keeps the summary
+            etapi("PUT", f"/notes/{nid}/content", (card + f"<hr><p><em>Kept from Daily Feed on {dt.date.today()}</em></p>"
+                                                    + b["content"]).encode(), "text/plain")
             if b["pdf"]:
                 saver.attach_pdf(nid, b["pdf"], b["pdf_name"])
         except Exception as e:
@@ -280,6 +329,7 @@ def test():
     assert picked[0]["kind"] == "postmortem" and len(picked) == 1 + 3, [p["url"] for p in picked]  # default cap 3
     assert HN_SKIP.search("x.com") and HN_SKIP.search("www.nytimes.com") and not HN_SKIP.search("dropbox.com") \
         and not HN_SKIP.search("ft.dev")
+    assert "<i>" not in item_html({"source": "s", "lede": "", "url": "", "summary": "<i>x"})
     h = item_html({"source": "<b>", "lede": "<script>", "url": "javascript:x", "github": "https://g.com/r"})
     assert "<script>" not in h and "<b>" not in h and "javascript" not in h and 'href="https://g.com/r"' in h, h
     assert lede("word " * 100, 20).endswith(" …")

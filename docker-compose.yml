@@ -62,7 +62,7 @@ services:
     image: ghcr.io/ggml-org/llama.cpp:server
     container_name: digest
     restart: unless-stopped
-    env_file: trilium.env
+    env_file: [trilium.env, .env]    # .env: LLAMA_API_KEY for MiniCPM summaries
     entrypoint: ["python3", "/app/digest.py", "--daily"]
     healthcheck: {disable: true}
     volumes:
@@ -71,7 +71,7 @@ services:
       - ./websearch_mcp.py:/app/websearch_mcp.py:ro
       - ./state:/state                 # seen.json, a few KB written once a day
       - /etc/localtime:/etc/localtime:ro
-    networks: [homelab]
+    networks: [default, homelab]     # default: reaches minicpm:8080
     logging:
       driver: json-file
       options: {max-size: "1m", max-file: "2"}
