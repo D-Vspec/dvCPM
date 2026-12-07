@@ -68,16 +68,18 @@ def label(note_id, name, value):
     etapi("POST", "/attributes", {"noteId": note_id, "type": "label", "name": name, "value": value})
 
 
-def save(link):
+def canonical(link):
+    """-> (kind, arg, url); url is what #pageUrl stores"""
     kind, arg = w.route(link)
     if kind == "search":
         raise ValueError("pass a link or an arXiv ID")
-    url = f"https://arxiv.org/abs/{arg}" if kind == "arxiv" else arg
-    found = etapi("GET", "/notes?" + urllib.parse.urlencode({"search": f'#pageUrl="{url}"', "limit": 1}))["results"]
-    if found:
-        where = ", ".join(etapi("GET", f"/notes/{pid}")["title"] for pid in found[0]["parentNoteIds"])
-        return f"Already in Trilium: \"{found[0]['title']}\", under \"{where}\" (nothing new saved)."
-    pdf = None
+    return kind, arg, f"https://arxiv.org/abs/{arg}" if kind == "arxiv" else arg
+
+
+def build(link):
+    """Fetch a link -> {url, title, content (HTML), icon, pdf (bytes|None), pdf_name}. Shared with digest.py's Keep."""
+    kind, arg, url = canonical(link)
+    pdf, pdf_name = None, ""
     if kind == "arxiv":
         m = w.arxiv_meta(arg)
         if not m:
@@ -85,7 +87,7 @@ def save(link):
         title, icon = m["title"], "bx bx-file"
         content = (f"<p><strong>Authors:</strong> {html.escape(m['authors'])}<br><strong>Published:</strong> "
                    f"{m['published']}<br><a href=\"{url}\">{url}</a></p><h2>Abstract</h2><p>{html.escape(m['abstract'])}</p>")
-        pdf, ctype = fetch(f"https://arxiv.org/pdf/{arg}")
+        pdf, _ = fetch(f"https://arxiv.org/pdf/{arg}")
         pdf_name = f"{arg}.pdf"
     else:
         data, ctype = fetch(url)
@@ -98,18 +100,32 @@ def save(link):
             t = re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
             title, icon = (w.strip_tags(t.group(1)) if t else "") or url, "bx bx-globe"
             content = f'<p>Source: <a href="{html.escape(url)}">{html.escape(url)}</a></p>' + clean_html(page, url)
+    if pdf and not pdf.startswith(b"%PDF"):
+        raise ValueError(f"{pdf_name} is not a PDF")
+    return {"url": url, "title": title[:200], "content": content, "icon": icon, "pdf": pdf, "pdf_name": pdf_name}
+
+
+def attach_pdf(note_id, pdf, name):
+    att = etapi("POST", "/attachments", {"ownerId": note_id, "role": "file", "mime": "application/pdf",
+                                         "title": name, "content": ""})
+    etapi("PUT", f"/attachments/{att['attachmentId']}/content", pdf)
+
+
+def save(link):
+    _, _, url = canonical(link)
+    found = etapi("GET", "/notes?" + urllib.parse.urlencode({"search": f'#pageUrl="{url}"', "limit": 1}))["results"]
+    if found:
+        where = ", ".join(etapi("GET", f"/notes/{pid}")["title"] for pid in found[0]["parentNoteIds"])
+        return f"Already in Trilium: \"{found[0]['title']}\", under \"{where}\" (nothing new saved)."
+    b = build(link)
     parent = PARENT or etapi("GET", f"/inbox/{datetime.date.today()}")["noteId"]
-    note = etapi("POST", "/create-note", {"parentNoteId": parent, "title": title[:200], "type": "text",
-                                          "content": content})["note"]
-    for k, v in {"pageUrl": url, "clipType": "page", "iconClass": icon, "savedBy": "minicpm"}.items():
+    note = etapi("POST", "/create-note", {"parentNoteId": parent, "title": b["title"], "type": "text",
+                                          "content": b["content"]})["note"]
+    for k, v in {"pageUrl": url, "clipType": "page", "iconClass": b["icon"], "savedBy": "minicpm"}.items():
         label(note["noteId"], k, v)
-    if pdf:
-        if not pdf.startswith(b"%PDF"):
-            raise ValueError(f"note created but {pdf_name} is not a PDF")
-        att = etapi("POST", "/attachments", {"ownerId": note["noteId"], "role": "file", "mime": "application/pdf",
-                                             "title": pdf_name, "content": ""})
-        etapi("PUT", f"/attachments/{att['attachmentId']}/content", pdf)
-    return f"Saved to Trilium: \"{title}\"" + (f" with {pdf_name} attached." if pdf else ".")
+    if b["pdf"]:
+        attach_pdf(note["noteId"], b["pdf"], b["pdf_name"])
+    return f"Saved to Trilium: \"{b['title']}\"" + (f" with {b['pdf_name']} attached." if b["pdf"] else ".")
 
 
 class Handler(BaseHTTPRequestHandler):
