@@ -30,7 +30,7 @@ FEEDS = {
     "Spotify": "https://engineering.atspotify.com/feed/", "Pinterest": "https://medium.com/feed/pinterest-engineering",
     "Shopify": "https://shopify.engineering/blog.atom", "Azure": "https://azure.microsoft.com/en-us/blog/feed/",
     "Datadog": "https://www.datadoghq.com/blog/index.xml", "Fly.io": "https://fly.io/blog/feed.xml",
-    "Pragmatic Engineer": "https://newsletter.pragmaticengineer.com/feed", "OpenAI": "https://openai.com/news/rss.xml",
+    "OpenAI": "https://openai.com/news/rss.xml",
     "Google DeepMind": "https://deepmind.google/blog/rss.xml", "Hugging Face": "https://huggingface.co/blog/feed.xml",
 }
 # ponytail: keyword heuristic; a title like "Incident.io integration" counts as a postmortem
@@ -104,7 +104,8 @@ def pick_posts(posts, seen, now):
 
 
 def hf_papers(day, seen):
-    for d in (day - dt.timedelta(1), day - dt.timedelta(2)):  # yesterday; the day before if HF hasn't posted
+    for back in range(1, 5):  # most recent day with papers (HF skips weekends)
+        d = day - dt.timedelta(back)
         papers = json.loads(saver.fetch(f"https://huggingface.co/api/daily_papers?date={d}&limit=100")[0])
         if papers:
             break
@@ -124,11 +125,17 @@ def hf_papers(day, seen):
 
 
 # ---------- Trilium ----------
-def find(search, ancestor=None):
-    q = {"search": search, "limit": 50}
+def find(search, ancestor=None, limit=50):
+    q = {"search": search, "limit": limit, "includeArchivedNotes": "true"}  # the template is archived
     if ancestor:
         q["ancestorNoteId"] = ancestor
     return etapi("GET", "/notes?" + urllib.parse.urlencode(q))["results"]
+
+
+def find_own(name, ancestor=None):
+    """noteId of the note that itself has #name (search also matches notes inheriting it via ~template), or None"""
+    own = [n for n in find(f"#{name}", ancestor, 2000) if any(a["name"] == name and a["noteId"] == n["noteId"] for a in n["attributes"])]
+    return own[0]["noteId"] if own else None
 
 
 def create(parent, title, content="", type="text", labels=(), pos=None):
@@ -143,17 +150,17 @@ def create(parent, title, content="", type="text", labels=(), pos=None):
 
 def ensure_layout():
     """-> (feed root id, template id, papers folder id, blogs folder id)"""
-    root = (find("#dailyFeedRoot") or [{}])[0].get("noteId") or create(
+    root = find_own("dailyFeedRoot") or create(
         "root", "Daily Feed", "<p>New posts and papers every morning. Tick <strong>Keep</strong> on an item to move it "
         "into Knowledge Base (blogs → Blogs, papers → Papers). Days are deleted after 14 days.</p>",
         labels=[("dailyFeedRoot", ""), ("sorted", ""), ("sortDirection", "desc"), ("iconClass", "bx bx-news")])
-    tpl = (find("#feedTemplate") or [{}])[0].get("noteId")
+    tpl = find_own("feedTemplate")
     if not tpl:
         tpl = create(root, "Feed Item template", labels=[("feedTemplate", ""), ("template", ""), ("archived", ""),
                                                          ("label:keep", "promoted,alias=Keep,single,boolean")])
-    papers = (find("#kbPapers") or [{}])[0].get("noteId") or create(
+    papers = find_own("kbPapers") or create(
         KB, "Papers", labels=[("kbPapers", ""), ("kbCategory", "3"), ("iconClass", "bx bx-file")])
-    blogs = find("#clipperInbox", KB)[0]["noteId"]
+    blogs = find_own("clipperInbox", KB)
     return root, tpl, papers, blogs
 
 
@@ -172,8 +179,12 @@ MARK = {"postmortem": "🔥 ", "blog": "", "paper": "📄 "}
 def run_daily(today=None):
     today = today or dt.date.today()
     root, tpl, _, _ = ensure_layout()
+    cutoff = str(today - dt.timedelta(KEEP_DAYS))
+    for old in find(f'#feedDay<"{cutoff}"', root):
+        etapi("DELETE", f"/notes/{old['noteId']}")  # kept items were moved out already
+        log(f"deleted old feed day {old['title']}")
     if find(f'#feedDay="{today}"', root):
-        return log(f"feed for {today} already exists")
+        return  # already built today
     seen = json.load(open(STATE)) if os.path.exists(STATE) else []
     seen_set, now = set(seen), dt.datetime.now(dt.timezone.utc)
     items = pick_posts(fetch_posts(), seen_set, now) + hf_papers(today, seen_set)
@@ -187,10 +198,6 @@ def run_daily(today=None):
     json.dump((seen + [i["url"] for i in items])[-5000:], open(STATE, "w"))
     log(f"feed {today}: {sum(i['kind'] == 'postmortem' for i in items)} postmortems, "
         f"{sum(i['kind'] == 'blog' for i in items)} posts, {sum(i['kind'] == 'paper' for i in items)} papers")
-    cutoff = str(today - dt.timedelta(KEEP_DAYS))
-    for old in find(f'#feedDay<"{cutoff}"', root):
-        etapi("DELETE", f"/notes/{old['noteId']}")  # kept items were moved out already
-        log(f"deleted old feed day {old['title']}")
 
 
 def process_keeps():
