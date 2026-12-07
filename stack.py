@@ -243,7 +243,7 @@ def music_text(r, query):
         lines.append("Artists: " + "; ".join(f"{a.get('name')} ({a.get('albumCount', 0)} albums)" for a in artists))
     if albums:
         lines.append("Albums: " + "; ".join(f"{a.get('name')} by {a.get('artist')}" + (f" ({a['year']})" if a.get("year") else "")
-                                            + f", {a.get('songCount', 0)} songs, {duration(a.get('duration', 0))}" for a in albums))
+                                            + f", {a.get('songCount', 0)} song{'s' * (a.get('songCount', 0) != 1)}, {duration(a.get('duration', 0))}" for a in albums))
     lines += [f"Song: {song_text(x)}" for x in songs]
     if len(songs) > 1:
         lossless = sum(audio_quality(x).split(" ")[1].startswith("lossless") for x in songs)
