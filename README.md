@@ -97,6 +97,10 @@ Model file on the Pi: `~/work/models/MiniCPM5-1B-Q8_0.gguf` (1.15 GB; SHA256 `0d
 
 ## Stack tools (`stack_*`, `stack.py`)
 
+**`/pi` (or `/stats`) in the chat** returns `system_status` instantly without the model, through `chat-proxy`
+(`chatproxy.py`, which owns host port 8082 and passes everything else through to MiniCPM). Use it when the Pi is
+pegged and the model would crawl. It needs the same API key as the chat.
+
 Homelab questions ("what's using the most RAM besides you", "how many episodes of X", "is this song lossless",
 "is anything down"). The MCP server `stack` (`websearch_mcp.py --stack`) forwards each call to the
 **stack-info** sidecar, which holds the service credentials in `stack.env` (gitignored, chmod 600; copy it to
