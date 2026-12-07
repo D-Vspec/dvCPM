@@ -37,6 +37,7 @@ services:
       -t 4 -np 1 -c 16384 --jinja
       --chat-template-kwargs '{"enable_thinking":false}'
       --temp 0.7 --top-p 0.95
+      -n 600
       --tools file_glob_search,read_file,grep_search
       --mcp-servers-config /mcp/mcp.json
     logging:                         # SD card: cap container logs

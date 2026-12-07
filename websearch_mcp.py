@@ -20,6 +20,13 @@ TOOLS = [
         "gives a link, asks to summarise a paper or page, or asks you to look up, find or search for something."),
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "A URL, an arXiv ID, or search keywords"}}, "required": ["query"]}},
+    # Same fetch as lookup. MiniCPM refused "summarise <blog link>" 2/6 with "no function for summarizing":
+    # a tool named for the job gets picked.
+    {"name": "summarize", "description": (
+        "Summarize a blog post, article, web page or arXiv paper. Pass its link; returns the text to summarize. "
+        "Use this whenever the user asks to summarize or explain a link."),
+     "inputSchema": {"type": "object", "properties": {
+         "url": {"type": "string", "description": "The link (or arXiv ID) to summarize"}}, "required": ["url"]}},
 ]
 
 ARXIV_ID = r"(\d{4}\.\d{4,5})(v\d+)?"
@@ -97,7 +104,7 @@ NUDGE = "\n\n(Tool output above. Now answer the user's request directly from it,
 
 
 def call(name, args):
-    if name != "lookup":
+    if name not in ("lookup", "summarize"):
         raise ValueError(f"unknown tool {name}")
     kind, arg = route(args.get("query") or args.get("url") or "")
     if kind == "arxiv":
@@ -159,7 +166,7 @@ def test():
     assert format_hits([hit]) == "Raspberry Pi\nhttps://en.wikipedia.org/wiki/Raspberry_Pi\nA single-board computer.", format_hits([hit])
     assert format_hits([]) == "No results."
     assert page_text("<head><title>t</title></head><script>x()</script><p>Hello&nbsp;<b>world</b></p>") == "Hello world"
-    assert handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"][0]["name"] == "lookup"
+    assert [t["name"] for t in handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]] == ["lookup", "summarize"]
     assert route("https://arxiv.org/abs/2311.12424") == ("arxiv", "2311.12424")
     assert route("see https://arxiv.org/pdf/2311.12424v2.pdf") == ("arxiv", "2311.12424")
     assert route("2311.12424") == ("arxiv", "2311.12424")
