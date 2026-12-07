@@ -9,6 +9,8 @@ Each case:
           captured groups (numbers compared by value, text case-insensitively). "any:" prefix = any findall hit.
           "=text" = the answer must contain text. Checks whose regex doesn't match the output are skipped.
 """
+import json
+
 S, CT, MA, ML, MU, SH, PH = ("stack_system_status", "stack_containers", "stack_media_activity", "stack_media_library",
                              "stack_music_library", "stack_service_health", "stack_photo_library")
 TOP_RAM = r"by RAM: 1\. (\S+)[^(]*\(([^)]+)\)"
@@ -172,4 +174,30 @@ CASES = [
     {"q": "how many photos are in immich and how many movies in jellyfin", "tool": [PH, ML], "fx": {"kind": "totals"},
      "expect": [r"Immich: (\d+) photos", r"library: (\d+) movies"]},
     {"q": "is jellyfin up and is anyone watching", "tool": [MA], "expect": [r"Jellyfin: (\d+) playing"]},
+
+]
+
+
+def turn(q, tool, args, output, answer):
+    """a finished earlier exchange, for follow-up cases"""
+    call = {"id": "c0", "type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}
+    return [{"role": "user", "content": q}, {"role": "assistant", "content": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "c0", "content": output}, {"role": "assistant", "content": answer}]
+
+
+QB = turn("are there any ongoing downloads in qbittorrent?", MA, {},
+          "Jellyfin: nobody watching\nNavidrome: nobody listening\nqBittorrent: 0 downloading, 3 seeding", 
+          "No downloads going right now. qBittorrent has 0 downloading and 3 seeding.")
+SHOWS = turn("how many shows in jellyfin", ML, {}, "Jellyfin library: 162 movies, 48 shows, 2766 episodes\nRecently added: x",
+             "You have 48 shows, along with 162 movies and 2766 episodes.")
+RAM = turn("how much ram is free", S, {}, "RAM: 5.0 GB used of 7.7 GB (2.7 GB available), no swap", "About 2.7 GB is free.")
+# follow-ups: the earlier reply never holds the answer, so a fresh tool call is needed (base/v1 invented names here)
+CASES += [
+    {"before": QB, "q": "which torrents are currently seeding", "tool": MA, "expect": [r"Seeding: ([^(;]+?) \("]},
+    {"before": QB, "q": "and is anyone watching jellyfin?", "tool": MA, "expect": []},
+    {"before": SHOWS, "q": "how many episodes of saltmarsh do i have", "tool": ML, "arg": r"saltmarsh",
+     "fx": {"title": "Saltmarsh", "kind": "show"}, "expect": [r"(\d+) episodes in"]},
+    {"before": SHOWS, "q": "what about music?", "tool": MU, "fx": {"kind": "totals"}, "expect": [r"library: (\d+) songs"]},
+    {"before": RAM, "q": "which app is using the most?", "tool": (CT, S), "expect": []},
+    {"before": RAM, "q": "is anything down?", "tool": SH, "expect": []},
 ]

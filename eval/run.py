@@ -75,7 +75,8 @@ def chat(url, key, messages, temp):
 
 
 def run_case(i, case, url, key, temp):
-    seed, messages, calls, outputs = pick_seed(case, i), [{"role": "user", "content": case["q"]}], [], []
+    seed, calls, outputs = pick_seed(case, i), [], []
+    messages = list(case.get("before", [])) + [{"role": "user", "content": case["q"]}]
     answer = ""
     for _ in range(4):
         msg = chat(url, key, messages, temp)
@@ -115,7 +116,7 @@ def report(rows):
     groups = defaultdict(list)
     for r in rows:
         t = C.CASES[r["i"]]["tool"]
-        groups["(no tool)" if t is None else "(multi)" if isinstance(t, list) else t if isinstance(t, str) else t[0]].append(r)
+        groups["(follow-up)" if "before" in C.CASES[r["i"]] else "(no tool)" if t is None else "(multi)" if isinstance(t, list) else t if isinstance(t, str) else t[0]].append(r)
     pct = lambda rs, k: f"{100 * sum(r[k] for r in rs) / len(rs):3.0f}%"
     print(f"{'tool':24} {'n':>3} {'tool':>5} {'arg':>5} {'answer':>6} {'narr':>5}")
     for g in sorted(groups):
