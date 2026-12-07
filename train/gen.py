@@ -184,9 +184,13 @@ def parse_json(text):
         return None
 
 
+def guide_for(tool):
+    return GUIDE[tool].format(shows=", ".join(fakes.SHOWS), movies=", ".join(fakes.MOVIES), songs=", ".join(fakes.SONGS),
+                              artists=", ".join(fakes.ARTISTS))
+
+
 def ask_questions(teach, tool, n, rng):
-    guide = GUIDE[tool].format(shows=", ".join(fakes.SHOWS), movies=", ".join(fakes.MOVIES), songs=", ".join(fakes.SONGS),
-                               artists=", ".join(fakes.ARTISTS))
+    guide = guide_for(tool)
     argnote = (f'"arg": the {ARGKEY[tool]} to pass (a string, or "" if the message names none)' if tool in ARGKEY else
                '"args": the JSON arguments object' if tool in ("file_glob_search", "grep_search", "read_file") else
                '"arg": ""')
@@ -356,11 +360,9 @@ def gen_multi(teach, n, done, write, rng):
         a, b = PAIRS[i % len(PAIRS)]
         i += 1
         out = parse_json(teach("You write realistic, diverse training data. Output only JSON.",
-                               f"Write 15 user messages that ask TWO things at once, one answered by {a} ({GUIDE[a]}) and one by "
-                               f"{b} ({GUIDE[b]}). {STYLE}\nReturn JSON: {{\"items\": [{{\"q\": ..., \"arg_a\": ..., \"arg_b\": ...}}]}} "
-                               f"where arg_a/arg_b are the title/name/query for that tool or \"\".".format(
-                                   shows=", ".join(fakes.SHOWS), movies=", ".join(fakes.MOVIES), songs=", ".join(fakes.SONGS),
-                                   artists=", ".join(fakes.ARTISTS)), 1.1, True, 6000)) or {}
+                               f"Write 15 user messages that ask TWO things at once, one answered by {a} ({guide_for(a)}) and one by "
+                               f"{b} ({guide_for(b)}). {STYLE}\nReturn JSON: {{\"items\": [{{\"q\": ..., \"arg_a\": ..., \"arg_b\": ...}}]}} "
+                               f"where arg_a/arg_b are the title/name/query for that tool or \"\".", 1.1, True, 6000)) or {}
         for it in out.get("items", []):
             q = (it.get("q") or "").strip()
             eid = f"multi:{'-'.join(sorted(words(q)))[:120]}"
