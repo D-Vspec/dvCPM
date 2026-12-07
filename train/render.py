@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""examples.jsonl -> sft.jsonl of {"prompt", "completion"} rendered by llama-server's own chat template.
+
+Uses /apply-template of a llama-server running the same GGUF (the laptop one), so the training text is
+byte-for-byte what the Pi's server feeds the model. One sample per assistant turn, each with the exact
+prompt the model sees at that moment (the generation prompt has an empty <think></think> that the
+history rendering drops, so turns can't simply be cut out of one long render).
+  python3 train/render.py [--url http://127.0.0.1:8090]
+"""
+import argparse, json, os, random, sys, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = json.load(open(os.path.join(HERE, "..", "eval", "tools.json")))
+THINK = "<think>\n\n</think>\n\n"
+END = "<|im_end|>"
+
+
+def template(url, msgs, gen):
+    body = {"messages": msgs, "tools": TOOLS, "add_generation_prompt": gen, "chat_template_kwargs": {"enable_thinking": False}}
+    req = urllib.request.Request(url + "/apply-template", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["prompt"]
+
+
+def samples(url, ex):
+    m = ex["messages"]
+    out = []
+    p1 = template(url, m[:1], True)
+    if len(m) > 2:  # user, assistant(tool_calls), tool..., assistant(answer)
+        full = template(url, m, False)
+        base = p1.removesuffix(THINK)
+        assert full.startswith(base), ex["id"]
+        call = full[len(base):]
+        call = call[:call.index(END) + len(END)]
+        out.append({"id": ex["id"] + "#call", "prompt": p1, "completion": call})
+        p_last = template(url, m[:-1], True)
+        assert full.startswith(p_last), ex["id"]
+        out.append({"id": ex["id"] + "#answer", "prompt": p_last, "completion": m[-1]["content"] + END})
+    else:
+        out.append({"id": ex["id"] + "#answer", "prompt": p1, "completion": m[-1]["content"] + END})
+    return out
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8090")
+    a = ap.parse_args()
+    exs = [json.loads(l) for l in open(os.path.join(HERE, "data", "examples.jsonl"))]
+    with ThreadPoolExecutor(8) as ex:
+        rows = [s for ss in ex.map(lambda e: samples(a.url, e), exs) for s in ss]
+    random.Random(0).shuffle(rows)
+    with open(os.path.join(HERE, "data", "sft.jsonl"), "w") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    calls = [r for r in rows if r["id"].endswith("#call")]
+    print(f"{len(exs)} examples -> {len(rows)} samples ({len(calls)} tool-call turns)")
+    print("sample tool call:", calls[0]["completion"] if calls else "-")

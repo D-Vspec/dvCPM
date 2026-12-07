@@ -175,8 +175,12 @@ def good_answer(answer, question, tool_text):
 # ---- steps -------------------------------------------------------------------------------------
 
 def parse_json(text):
-    m = re.search(r"\{.*\}|\[.*\]", text, re.S)
-    return json.loads(m.group(0)) if m else None
+    """the teacher's JSON, or None if it's malformed (a lost batch, not a crash)"""
+    m = re.search(r"\{.*\}|\[.*\]", text or "", re.S)
+    try:
+        return json.loads(m.group(0)) if m else None
+    except json.JSONDecodeError:
+        return None
 
 
 def ask_questions(teach, tool, n, rng):
