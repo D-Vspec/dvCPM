@@ -95,6 +95,35 @@ Model file on the Pi: `~/work/models/MiniCPM5-1B-Q8_0.gguf` (1.15 GB; SHA256 `0d
 | Summarize a blog post | 6/6 used a tool, 5/6 gave a correct answer |
 | A bare blog homepage | Still weak |
 
+## Stack tools (`stack_*`, `stack.py`)
+
+Homelab questions ("what's using the most RAM besides you", "how many episodes of X", "is this song lossless",
+"is anything down"). The MCP server `stack` (`websearch_mcp.py --stack`) forwards each call to the
+**stack-info** sidecar, which holds the service credentials in `stack.env` (gitignored, chmod 600; copy it to
+the Pi next to the compose file) and returns plain text. All tools are read-only.
+
+| Tool | Answers from |
+|---|---|
+| `system_status` | RAM, CPU, temperature, uptime, disks (flags an unmounted USB drive), top processes by RAM/CPU with their container |
+| `containers` (`name`) | running containers with summed RAM/CPU, unhealthy or restarting ones first, stopped ones counted |
+| `media_activity` | Jellyfin sessions, Navidrome now playing, qBittorrent downloads |
+| `media_library` (`title`) | Jellyfin: seasons, episodes, length, resolution/HDR, audio and subtitle languages per show or movie; totals and recently added |
+| `music_library` (`query`) | Navidrome: songs/albums/artists, format, lossless or not, bit depth and sample rate |
+| `service_health` | Uptime Kuma monitors (all services are monitored), unhealthy containers |
+| `photo_library` | Immich photo/video counts, storage, running jobs |
+
+How it gets the data:
+- **Processes:** read from the lanstats collector's `/run/lanstats/system.json`.
+- **Which container a process belongs to:** the sidecar runs with `pid: host` and reads `/proc/<pid>/cgroup`. The Pi's memory cgroup is off, so `docker stats` reports 0 B and can't be used.
+- **Container names:** from a `docker-socket-proxy` that allows only reading the container list, on an internal network. The raw Docker socket is never mounted.
+- **Disks:** read-only bind mounts under `/disks`.
+- **MiniCPM itself** is left out of the rankings and reported in a footer line, so the model doesn't have to filter it.
+- **A failing source** returns `X: not available (reason)` and doesn't stop the rest of the answer.
+
+`stack.env` keys: `JELLYFIN_API_KEY`, `IMMICH_API_KEY` (an admin key, needed for statistics), `UPTIME_KUMA_API_KEY`, `QBIT_USER`/`QBIT_PASS`, `NAVIDROME_USER`/`NAVIDROME_PASS`.
+
+To debug a tool on the Pi: `docker exec stack-info python3 /app/stack.py --call media_library '{"title": "x"}'`.
+
 ## Saving to Trilium (`trilium_save`)
 
 Ask "add this blog to Trilium <link>" or "save this paper <arXiv link>".
@@ -171,6 +200,7 @@ Knowledge Base/Papers (#kbPapers)           gpNs6Esn3ElY   ← kept papers
   - `~/work` (`.env` files, backups), `~/notes` (the Trilium session secret) and `~/docs` are **not mounted**;
   - `/mnt/data/immich` (photos, plus DB dumps containing password hashes and keys) is hidden by an empty tmpfs mounted over it;
   - the Trilium token lives only in the `trilium-saver` and `digest` containers. The model can only ask the sidecar to save a link: it can't read, edit or delete notes.
+  - the service keys in `stack.env` live only in `stack-info`, which runs as `nobody` and exposes fixed read-only tools. minicpm is kept off the `homelab` network, so `web_lookup` can't reach the internal services directly.
 - **Known gap:** the minicpm container has `LLAMA_API_KEY` in its environment, which `read_file` could reach (`/proc/self/environ`). The key only protects the API on the LAN and tailnet, so the impact is low.
 - **Untrusted HTML:** feed text and fetched pages are escaped or allowlisted before they go into Trilium.
 
