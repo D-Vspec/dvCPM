@@ -6,7 +6,8 @@ The model can only ask "save this link": no read, edit or delete of notes.
   arXiv link/ID -> text note (authors, date, abstract) + the PDF as an attachment
   link to a PDF -> text note + the PDF as an attachment
   other link    -> text note with the page's article text (whitelisted tags only)
-Notes go under TRILIUM_PARENT, or today's day note (same place the web clipper uses) if unset.
+Notes are filed like the web clipper / Daily Feed: blogs -> Knowledge Base/Blogs (#clipperInbox),
+papers and PDFs -> Knowledge Base/Papers (#kbPapers); Knowledge Base (TRILIUM_PARENT) if a folder is missing.
 Self-check: python3 saver.py --test
 """
 import datetime, html, json, os, re, sys, urllib.parse, urllib.request
@@ -111,21 +112,34 @@ def attach_pdf(note_id, pdf, name):
     etapi("PUT", f"/attachments/{att['attachmentId']}/content", pdf)
 
 
+def own_label_note(name):
+    """noteId of the note that itself carries #name (search also returns notes inheriting it), or None"""
+    q = urllib.parse.urlencode({"search": f"#{name}", "limit": 2000, "includeArchivedNotes": "true"})
+    return next((n["noteId"] for n in etapi("GET", "/notes?" + q)["results"]
+                 if any(a["name"] == name and a["noteId"] == n["noteId"] for a in n["attributes"])), None)
+
+
 def save(link):
     _, _, url = canonical(link)
     found = etapi("GET", "/notes?" + urllib.parse.urlencode({"search": f'#pageUrl="{url}"', "limit": 1}))["results"]
+    if found and any(a["name"] == "feedItem" for a in found[0]["attributes"]):  # in Daily Feed: Keep it
+        label(found[0]["noteId"], "keep", "true")
+        return (f"\"{found[0]['title']}\" is in the Daily Feed; marked it Keep, so it moves into Knowledge Base "
+                "(Blogs or Papers) within 5 minutes.")
     if found:
         where = ", ".join(etapi("GET", f"/notes/{pid}")["title"] for pid in found[0]["parentNoteIds"])
         return f"Already in Trilium: \"{found[0]['title']}\", under \"{where}\" (nothing new saved)."
     b = build(link)
-    parent = PARENT or etapi("GET", f"/inbox/{datetime.date.today()}")["noteId"]
+    parent = own_label_note("kbPapers" if b["pdf"] else "clipperInbox") or PARENT or \
+        etapi("GET", f"/inbox/{datetime.date.today()}")["noteId"]
     note = etapi("POST", "/create-note", {"parentNoteId": parent, "title": b["title"], "type": "text",
                                           "content": b["content"]})["note"]
     for k, v in {"pageUrl": url, "clipType": "page", "iconClass": b["icon"], "savedBy": "minicpm"}.items():
         label(note["noteId"], k, v)
     if b["pdf"]:
         attach_pdf(note["noteId"], b["pdf"], b["pdf_name"])
-    return f"Saved to Trilium: \"{b['title']}\"" + (f" with {b['pdf_name']} attached." if b["pdf"] else ".")
+    where = etapi("GET", f"/notes/{parent}")["title"]
+    return f"Saved to Trilium in \"{where}\": \"{b['title']}\"" + (f" with {b['pdf_name']} attached." if b["pdf"] else ".")
 
 
 class Handler(BaseHTTPRequestHandler):

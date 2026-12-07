@@ -39,7 +39,7 @@ N_PAPERS, WINDOW_DAYS, KEEP_DAYS, HOUR = 10, 3, 14, 7
 STATE = os.environ.get("DIGEST_STATE", "/state/seen.json")
 KB = os.environ.get("TRILIUM_PARENT", "yXG361TkEjtn")  # Knowledge Base
 A = "{http://www.w3.org/2005/Atom}"
-etapi, label = saver.etapi, saver.label
+etapi, label, find_own = saver.etapi, saver.label, saver.own_label_note
 
 
 def log(*a):
@@ -149,12 +149,6 @@ def find(search, ancestor=None, limit=50):
     return etapi("GET", "/notes?" + urllib.parse.urlencode(q))["results"]
 
 
-def find_own(name, ancestor=None):
-    """noteId of the note that itself has #name (search also matches notes inheriting it via ~template), or None"""
-    own = [n for n in find(f"#{name}", ancestor, 2000) if any(a["name"] == name and a["noteId"] == n["noteId"] for a in n["attributes"])]
-    return own[0]["noteId"] if own else None
-
-
 def create(parent, title, content="", type="text", labels=(), pos=None):
     body = {"parentNoteId": parent, "title": title[:200], "type": type, "content": content}
     if pos is not None:
@@ -179,7 +173,7 @@ def ensure_layout():
                                                          ("label:keep", "promoted,alias=Keep,single,boolean")])
     papers = find_own("kbPapers") or create(
         KB, "Papers", labels=[("kbPapers", ""), ("kbCategory", "3"), ("iconClass", "bx bx-file")])
-    blogs = find_own("clipperInbox", KB)
+    blogs = find_own("clipperInbox")
     return root, tpl, papers, blogs
 
 
