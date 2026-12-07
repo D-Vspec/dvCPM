@@ -1,0 +1,273 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "read_file",
+   "description": "Read the contents of a file. Optionally specify a 1-based line range. If append_loc is true, each line is prefixed with its line number (e.g. \"1→...\").",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Path to the file"
+     },
+     "start_line": {
+      "type": "integer",
+      "description": "First line to read, 1-based (default: 1)"
+     },
+     "end_line": {
+      "type": "integer",
+      "description": "Last line to read, 1-based inclusive (default: end of file)"
+     },
+     "append_loc": {
+      "type": "boolean",
+      "description": "Prefix each line with its line number"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "file_glob_search",
+   "description": "Recursively search for files matching a glob pattern under a directory. Automatically skips files ignored by .gitignore (when the directory is inside a git repo) and common junk directories (.git, node_modules, build, dist, etc.) otherwise. A pattern with no '/' (e.g. \"*.cpp\") matches the file's basename at any depth. A pattern containing '/' matches the full relative path; unless already anchored with \"**/\" or a leading '/', it is automatically prefixed with \"**/\". Use type=\"dir\" or \"all\" to also list directories; directory entries are suffixed with '/' in the output. Note: directory listings do not apply .gitignore filtering.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Base directory to search in"
+     },
+     "include": {
+      "type": "string",
+      "description": "Glob pattern for files to include (e.g. \"*.cpp\" or \"src/**/*.cpp\"). Default: **"
+     },
+     "exclude": {
+      "type": "string",
+      "description": "Glob pattern for files to exclude"
+     },
+     "type": {
+      "type": "string",
+      "description": "Entry type to return: \"file\" (default), \"dir\" or \"all\""
+     },
+     "max_depth": {
+      "type": "integer",
+      "description": "Maximum depth to descend into subdirectories (default: 0 = unlimited; 1 = direct children only)"
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum number of results to return, capped at 100 (default 100)"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "grep_search",
+   "description": "Search for a pattern in files under a path. Returns matching lines with file paths (and, unless searching a single file, paths relative to the given directory). Automatically skips files ignored by .gitignore (when the directory is inside a git repo) and common junk directories (.git, node_modules, build, dist, etc.) otherwise. include/exclude: a pattern with no '/' matches the basename at any depth; a pattern containing '/' matches the full relative path (auto-anchored with \"**/\" unless already anchored).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "File or directory to search in"
+     },
+     "pattern": {
+      "type": "string",
+      "description": "Pattern to search for (regular expression unless literal is true)"
+     },
+     "include": {
+      "type": "string",
+      "description": "Glob pattern to filter files (default: **)"
+     },
+     "exclude": {
+      "type": "string",
+      "description": "Glob pattern to exclude files"
+     },
+     "return_line_numbers": {
+      "type": "boolean",
+      "description": "If true, include line numbers in results"
+     },
+     "literal": {
+      "type": "boolean",
+      "description": "Treat pattern as a literal string instead of a regular expression (default: false)"
+     },
+     "ignore_case": {
+      "type": "boolean",
+      "description": "Case-insensitive search (default: false)"
+     },
+     "context_lines": {
+      "type": "integer",
+      "description": "Number of lines of context to show before and after each match (default: 0)"
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Number of matching lines to skip (default: 0)"
+     }
+    },
+    "required": [
+     "path",
+     "pattern"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "web_lookup",
+   "description": "Look things up on the web. Pass a link (any http/https URL the user gives, e.g. an arxiv.org paper, a blog post, an article) to read it, or a search query to look up facts about people, rulers, places, countries, organizations, products, events or definitions. Use this whenever the user gives a link, asks to summarise a paper or page, or asks you to look up, find or search for something.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "A URL, an arXiv ID, or search keywords"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "web_summarize",
+   "description": "Summarize a blog post, article, web page or arXiv paper. Pass its link; returns the text to summarize. Use this whenever the user asks to summarize or explain a link.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "The link (or arXiv ID) to summarize"
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "trilium_save",
+   "description": "Save a paper or web page into the user's Trilium notes: an arXiv paper is saved with its abstract and PDF, a blog post or article with its text. Pass the link. Use this only when the user asks to save, keep, clip or add something to Trilium or their notes.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "The link (or arXiv ID) to save"
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_system_status",
+   "description": "The Pi server's live state: RAM and CPU use, temperature, uptime, disk space and whether the USB drives are mounted, and the top processes by RAM and CPU. Use for questions about memory, CPU, load, heat, disks, storage space or which process uses the most resources.",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_containers",
+   "description": "Docker containers on the server: running or stopped, healthy or not, uptime, RAM and CPU per container. Use for questions about a service or container being up, its resource use, or which app uses the most. Optionally pass a container name.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Optional container name, e.g. jellyfin"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_media_activity",
+   "description": "What's playing and downloading right now: Jellyfin sessions (who is watching what, on which device, transcoding), Navidrome music being listened to, and qBittorrent downloads with progress and ETA.",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_media_library",
+   "description": "Details of movies and TV shows in the Jellyfin library: number of seasons and episodes, length, resolution (1080p, 4K), HDR, audio languages and subtitles. Pass the title. Without a title, returns library totals and recently added items.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "Movie or show title, e.g. Breaking Bad"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_music_library",
+   "description": "Find songs, albums and artists in the Navidrome music library: which album a song is on, length, format and whether it's lossless (FLAC) or lossy (MP3), bit depth and sample rate, play count. Pass a song, album or artist name. Without a query, returns library totals and recently added albums.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Song, album or artist name, e.g. Bohemian Rhapsody"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_service_health",
+   "description": "Whether the self-hosted services are up or down (Uptime Kuma monitors) and any unhealthy or restarting containers. Use for 'is anything down', 'is X working', outages.",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "stack_photo_library",
+   "description": "The Immich photo library: number of photos and videos, storage used, and running jobs such as thumbnail generation or face detection.",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ }
+]
