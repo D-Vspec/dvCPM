@@ -2,3 +2,8 @@
 trilium.env
 state/
 __pycache__/
+stack.env
+train/deepseek.env
+train/data/
+train/out/
+*.gguf
