@@ -11,6 +11,9 @@
 #     web_lookup could leak them via prompt injection.
 #   - MCP "web": web_lookup (URL -> page text, arXiv link/ID -> abstract, else Wikipedia search),
 #     from websearch_mcp.py.
+#   - MCP "trilium": trilium_save (link -> Trilium note; arXiv/PDF links get the PDF attached). It only
+#     forwards the link to the trilium-saver sidecar below, which holds the Trilium token in
+#     trilium.env (gitignored). Keep the token out of this container: read_file can read any file here.
 # Tools on a LAN address require an API key: LLAMA_API_KEY in .env (gitignored). Enter it in
 # Llama Chat's settings.
 services:
@@ -39,3 +42,22 @@ services:
     logging:                         # SD card: cap container logs
       driver: json-file
       options: {max-size: "5m", max-file: "2"}
+
+  trilium-saver:                     # saver.py; reuses the llama.cpp image for its python3 (no extra pull)
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: trilium-saver
+    restart: unless-stopped
+    env_file: trilium.env            # TRILIUM_TOKEN=..., optional TRILIUM_PARENT=<noteId>
+    entrypoint: ["python3", "/app/saver.py"]
+    volumes:
+      - ./saver.py:/app/saver.py:ro
+      - ./websearch_mcp.py:/app/websearch_mcp.py:ro
+    networks: [default, homelab]     # homelab: reaches trilium:8080; no host port published
+    logging:
+      driver: json-file
+      options: {max-size: "1m", max-file: "2"}
+
+networks:
+  homelab:
+    external: true
+    name: homelab-stack_default

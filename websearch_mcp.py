@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Minimal stdio MCP server: one `lookup` tool -> arXiv API, page text, or Wikipedia search. Stdlib only.
+"""Minimal stdio MCP server: `lookup` tool -> arXiv API, page text, or Wikipedia search; with --trilium, a `save` tool. Stdlib only.
 
 llama-server spawns it per --mcp-servers-config; one JSON-RPC message per line on stdin/stdout.
 Self-check: python3 websearch_mcp.py --test
 """
-import html, json, re, sys, urllib.parse, urllib.request
+import html, json, re, sys, urllib.error, urllib.parse, urllib.request
 
 UA = "PiClaude-websearch/1.0 (personal home server)"
 MAX_CHARS = 6000  # fits MiniCPM's 16k ctx with room for the conversation
@@ -72,16 +72,23 @@ def route(query):
     return "search", q
 
 
-def arxiv(paper_id):
+def arxiv_meta(paper_id):
+    """-> {title, authors, published, url, abstract} or None"""
     import xml.etree.ElementTree as ET
     ns = {"a": "http://www.w3.org/2005/Atom"}
     e = ET.fromstring(get("https://export.arxiv.org/api/query?id_list=" + paper_id)).find("a:entry", ns)
     if e is None or e.find("a:title", ns) is None:
-        return f"No arXiv paper {paper_id}."
+        return None
     f = lambda tag: re.sub(r"\s+", " ", e.find(tag, ns).text or "").strip()
-    authors = ", ".join(a.find("a:name", ns).text for a in e.findall("a:author", ns))
-    return (f"{f('a:title')}\nAuthors: {authors}\nPublished: {f('a:published')[:10]}\n"
-            f"https://arxiv.org/abs/{paper_id}\n\nAbstract: {f('a:summary')}")
+    return {"title": f("a:title"), "authors": ", ".join(a.find("a:name", ns).text for a in e.findall("a:author", ns)),
+            "published": f("a:published")[:10], "url": f"https://arxiv.org/abs/{paper_id}", "abstract": f("a:summary")}
+
+
+def arxiv(paper_id):
+    m = arxiv_meta(paper_id)
+    if not m:
+        return f"No arXiv paper {paper_id}."
+    return f"{m['title']}\nAuthors: {m['authors']}\nPublished: {m['published']}\n{m['url']}\n\nAbstract: {m['abstract']}"
 
 
 # Without this, MiniCPM-1B often answered "the web_lookup function was used to..." instead of the summary
@@ -100,7 +107,32 @@ def call(name, args):
     return wiki_search(arg) + NUDGE
 
 
-def handle(msg):
+# --trilium mode: a second MCP server whose one tool forwards the link to the trilium-saver sidecar,
+# which holds the Trilium token. The token stays out of this container, where read_file could read it.
+SAVE_TOOLS = [
+    {"name": "save", "description": (
+        "Save a paper or web page into the user's Trilium notes: an arXiv paper is saved with its abstract "
+        "and PDF, a blog post or article with its text. Pass the link. Use this only when the user asks to "
+        "save, keep, clip or add something to Trilium or their notes."),
+     "inputSchema": {"type": "object", "properties": {
+         "url": {"type": "string", "description": "The link (or arXiv ID) to save"}}, "required": ["url"]}},
+]
+SAVER_URL = "http://trilium-saver:8000/save"
+
+
+def call_save(name, args):
+    if name != "save":
+        raise ValueError(f"unknown tool {name}")
+    body = json.dumps({"url": args.get("url") or args.get("query") or ""}).encode()
+    req = urllib.request.Request(SAVER_URL, body, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=110) as r:
+            return r.read().decode()
+    except urllib.error.HTTPError as e:  # saver puts its error message in the body
+        raise RuntimeError(e.read().decode()) from None
+
+
+def handle(msg, tools=TOOLS, call=call):
     method, mid = msg.get("method"), msg.get("id")
     if mid is None:  # notification
         return None
@@ -108,7 +140,7 @@ def handle(msg):
         res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-06-18"),
                "capabilities": {"tools": {}}, "serverInfo": {"name": "websearch", "version": "1"}}
     elif method == "tools/list":
-        res = {"tools": TOOLS}
+        res = {"tools": tools}
     elif method == "tools/call":
         p = msg.get("params", {})
         try:
@@ -135,6 +167,7 @@ def test():
     assert route("ruler of Liechtenstein") == ("search", "ruler of Liechtenstein")
     assert route("population in 2023.5 terms") == ("search", "population in 2023.5 terms")
     assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    assert handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, SAVE_TOOLS, call_save)["result"]["tools"][0]["name"] == "save"
     print("ok")
 
 
@@ -142,8 +175,9 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         test()
         sys.exit()
+    mode = (SAVE_TOOLS, call_save) if "--trilium" in sys.argv else (TOOLS, call)
     for line in sys.stdin:
         if line.strip():
-            reply = handle(json.loads(line))
+            reply = handle(json.loads(line), *mode)
             if reply is not None:
                 print(json.dumps(reply), flush=True)
