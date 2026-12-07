@@ -1,6 +1,7 @@
 {
   "mcpServers": {
     "web": {"command": "python3", "args": ["/mcp/websearch_mcp.py"], "timeout_ms": 30000},
-    "trilium": {"command": "python3", "args": ["/mcp/websearch_mcp.py", "--trilium"], "timeout_ms": 120000}
+    "trilium": {"command": "python3", "args": ["/mcp/websearch_mcp.py", "--trilium"], "timeout_ms": 120000},
+    "stack": {"command": "python3", "args": ["/mcp/websearch_mcp.py", "--stack"], "timeout_ms": 60000}
   }
 }

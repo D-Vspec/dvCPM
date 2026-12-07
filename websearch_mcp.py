@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Minimal stdio MCP server: `lookup` tool -> arXiv API, page text, or Wikipedia search; with --trilium, a `save` tool. Stdlib only.
+"""Minimal stdio MCP server: `lookup` tool -> arXiv API, page text, or Wikipedia search; with --trilium, a `save` tool;
+with --stack, homelab tools (stack.py sidecar). Stdlib only.
 
 llama-server spawns it per --mcp-servers-config; one JSON-RPC message per line on stdin/stdout.
 Self-check: python3 websearch_mcp.py --test
@@ -139,6 +140,50 @@ def call_save(name, args):
         raise RuntimeError(e.read().decode()) from None
 
 
+# --stack mode: homelab questions, forwarded to the stack-info sidecar (stack.py), which holds the service
+# credentials. No-arg tools where possible: the 1B model only has to pick the tool, code does the rest.
+_NONE = {"type": "object", "properties": {}}
+STACK_TOOLS = [
+    {"name": "system_status", "description": (
+        "The Pi server's live state: RAM and CPU use, temperature, uptime, disk space and whether the USB drives "
+        "are mounted, and the top processes by RAM and CPU. Use for questions about memory, CPU, load, heat, "
+        "disks, storage space or which process uses the most resources."), "inputSchema": _NONE},
+    {"name": "containers", "description": (
+        "Docker containers on the server: running or stopped, healthy or not, uptime, RAM and CPU per container. "
+        "Use for questions about a service or container being up, its resource use, or which app uses the most. "
+        "Optionally pass a container name."),
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string", "description": "Optional container name, e.g. jellyfin"}}}},
+    {"name": "media_activity", "description": (
+        "What's playing and downloading right now: Jellyfin sessions (who is watching what, on which device, "
+        "transcoding), Navidrome music being listened to, and qBittorrent downloads with progress and ETA."),
+     "inputSchema": _NONE},
+    {"name": "media_library", "description": (
+        "Details of movies and TV shows in the Jellyfin library: number of seasons and episodes, length, "
+        "resolution (1080p, 4K), HDR, audio languages and subtitles. Pass the title. Without a title, returns "
+        "library totals and recently added items."),
+     "inputSchema": {"type": "object", "properties": {
+         "title": {"type": "string", "description": "Movie or show title, e.g. Breaking Bad"}}}},
+    {"name": "service_health", "description": (
+        "Whether the self-hosted services are up or down (Uptime Kuma monitors) and any unhealthy or "
+        "restarting containers. Use for 'is anything down', 'is X working', outages."), "inputSchema": _NONE},
+    {"name": "photo_library", "description": (
+        "The Immich photo library: number of photos and videos, storage used, and running jobs such as "
+        "thumbnail generation or face detection."), "inputSchema": _NONE},
+]
+STACK_URL = "http://stack-info:8000/tool"
+
+
+def call_stack(name, args):
+    body = json.dumps({"name": name, "args": args}).encode()
+    req = urllib.request.Request(STACK_URL, body, {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read().decode() + NUDGE
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(e.read().decode()) from None
+
+
 def handle(msg, tools=TOOLS, call=call):
     method, mid = msg.get("method"), msg.get("id")
     if mid is None:  # notification
@@ -175,6 +220,8 @@ def test():
     assert route("population in 2023.5 terms") == ("search", "population in 2023.5 terms")
     assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, SAVE_TOOLS, call_save)["result"]["tools"][0]["name"] == "save"
+    assert [t["name"] for t in handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, STACK_TOOLS, call_stack)["result"]["tools"]] == \
+        ["system_status", "containers", "media_activity", "media_library", "service_health", "photo_library"]
     print("ok")
 
 
@@ -182,7 +229,7 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         test()
         sys.exit()
-    mode = (SAVE_TOOLS, call_save) if "--trilium" in sys.argv else (TOOLS, call)
+    mode = (SAVE_TOOLS, call_save) if "--trilium" in sys.argv else (STACK_TOOLS, call_stack) if "--stack" in sys.argv else (TOOLS, call)
     for line in sys.stdin:
         if line.strip():
             reply = handle(json.loads(line), *mode)
