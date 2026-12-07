@@ -48,7 +48,7 @@ def section(title, fn):
     try:
         return fn()
     except Exception as e:
-        return f"{title}: unreachable ({type(e).__name__}: {str(e)[:80]})"
+        return f"{title}: not available ({type(e).__name__}: {str(e)[:80]})"
 
 
 # ---- processes and containers ----------------------------------------------------------------
@@ -467,7 +467,7 @@ def test():
     assert im == "Immich: 10 photos, 2 videos, 3.0 GB used\nJobs: thumbnailGeneration (1 running, 4 waiting)", im
     ep2 = lambda n: {"Type": "Episode", "SeriesName": "Show", "ParentIndexNumber": 1, "IndexNumber": n, "Name": "E"}
     assert recent([ep2(3), {"Type": "Movie", "Name": "Film"}, ep2(2)]) == ["Show (2 new episodes)", "Film"]
-    assert section("X", lambda: 1 / 0).startswith("X: unreachable (ZeroDivisionError")
+    assert section("X", lambda: 1 / 0).startswith("X: not available (ZeroDivisionError")
     print("ok")
 
 
