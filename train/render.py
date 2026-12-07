@@ -24,21 +24,21 @@ def template(url, msgs, gen):
 
 
 def samples(url, ex):
-    m = ex["messages"]
-    out = []
-    p1 = template(url, m[:1], True)
-    if len(m) > 2:  # user, assistant(tool_calls), tool..., assistant(answer)
-        full = template(url, m, False)
-        base = p1.removesuffix(THINK)
-        assert full.startswith(base), ex["id"]
-        call = full[len(base):]
-        call = call[:call.index(END) + len(END)]
-        out.append({"id": ex["id"] + "#call", "prompt": p1, "completion": call})
-        p_last = template(url, m[:-1], True)
-        assert full.startswith(p_last), ex["id"]
-        out.append({"id": ex["id"] + "#answer", "prompt": p_last, "completion": m[-1]["content"] + END})
-    else:
-        out.append({"id": ex["id"] + "#answer", "prompt": p1, "completion": m[-1]["content"] + END})
+    """one sample per assistant turn, each with the exact prompt the model sees then"""
+    m, out = ex["messages"], []
+    full = template(url, m, False)
+    for i, msg in enumerate(m):
+        if msg["role"] != "assistant":
+            continue
+        prompt = template(url, m[:i], True)
+        if msg.get("tool_calls"):  # cut the call's rendering out of the full conversation
+            base = prompt.removesuffix(THINK)
+            assert full.startswith(base), ex["id"]
+            call = full[len(base):]
+            out.append({"id": f"{ex['id']}#{i}call", "prompt": prompt, "completion": call[:call.index(END) + len(END)]})
+        else:
+            assert full.startswith(prompt.removesuffix(THINK)) or i == len(m) - 1, ex["id"]
+            out.append({"id": f"{ex['id']}#{i}answer", "prompt": prompt, "completion": msg["content"] + END})
     return out
 
 
@@ -53,6 +53,6 @@ if __name__ == "__main__":
     with open(os.path.join(HERE, "data", "sft.jsonl"), "w") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    calls = [r for r in rows if r["id"].endswith("#call")]
+    calls = [r for r in rows if r["id"].endswith("call")]
     print(f"{len(exs)} examples -> {len(rows)} samples ({len(calls)} tool-call turns)")
     print("sample tool call:", calls[0]["completion"] if calls else "-")

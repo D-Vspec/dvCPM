@@ -31,7 +31,7 @@ FORCE = {"stack_containers": "name", "stack_media_library": "title", "stack_musi
 PLAN = {"stack_system_status": 150, "stack_containers": 200, "stack_media_activity": 120, "stack_media_library": 160,
         "stack_music_library": 190, "stack_service_health": 110, "stack_photo_library": 100, "web_lookup": 320,
         "trilium_save": 190, "file_glob_search": 80, "grep_search": 50, "read_file": 50}
-N_NOTOOL, N_MULTI = 40, 200  # tool-only assistant: no-tool is just enough so "thanks" doesn't fire a tool
+N_NOTOOL, N_MULTI, N_FOLLOW = 40, 200, 250  # tool-only assistant: no-tool is just enough so "thanks" doesn't fire a tool
 
 # what each tool is for, and what it is NOT for (the confusions seen in the baseline eval)
 GUIDE = {
@@ -44,7 +44,8 @@ GUIDE = {
                         "Include an app name in about half "
                         "(arg = that name, e.g. jellyfin, immich, sonarr, qbittorrent, komga, trilium, vaultwarden, navidrome).",
     "stack_media_activity": "what is happening RIGHT NOW: who is watching Jellyfin, sessions, transcoding, what's playing on a "
-                            "device, music being listened to on Navidrome, active torrent downloads, ETA, seeding count.",
+                            "device, music being listened to on Navidrome, active torrent downloads, ETA, which torrents are "
+                            "seeding and their ratio, seeding count.",
     "stack_media_library": "facts about movies/shows IN the Jellyfin library: episodes, seasons, length, resolution, 4K/HDR, "
                            "subtitles, audio languages, file size, whether a title exists, library totals, recently added. "
                            "Use titles from this list only: {shows} (shows) and {movies} (movies). arg = the title as the "
@@ -287,9 +288,9 @@ def example(eid, q, calls, answer):
     return {"id": eid, "messages": msgs}
 
 
-def answer_for(teach, q, calls):
+def answer_for(teach, q, calls, history=""):
     outs = "\n\n".join(f"[{t}]\n{o}" for t, _, o in calls)
-    return teach(ANSWER_RULES, f"User: {q}\n\nTool output:\n{outs}\n\nWrite the assistant's reply.", 0.7)
+    return teach(ANSWER_RULES, f"{history}User: {q}\n\nTool output:\n{outs}\n\nWrite the assistant's reply.", 0.7)
 
 
 def gen_tool(teach, tool, n, done, write, rng):
@@ -386,6 +387,54 @@ def gen_multi(teach, n, done, write, rng):
         print(f"  multi: {have}/{n} ({teach.status()})", flush=True)
 
 
+FOLLOW_TOOLS = [t for t in PLAN if t.startswith("stack_")] + ["web_lookup"]
+
+
+def gen_followup(teach, n, done, write, rng):
+    """second turns: after a finished exchange, a follow-up that needs a FRESH tool call (live data changes, and the
+    first answer rarely holds what's asked). Without these the model answers turn 2 from memory and invents things."""
+    have = sum(1 for k in done if k.startswith("follow:"))
+    path = os.path.join(DATA, "examples.jsonl")
+    firsts = [e for e in map(json.loads, open(path)) if len(e["messages"]) == 4 and e["messages"][1].get("tool_calls")
+              and e["messages"][1]["tool_calls"][0]["function"]["name"] in FOLLOW_TOOLS]
+    tries = 0
+    while have < n and tries < 120:
+        tries += 1
+        first = rng.choice(firsts)
+        q1, a1 = first["messages"][0]["content"], first["messages"][-1]["content"]
+        t1 = first["messages"][1]["tool_calls"][0]["function"]["name"]
+        out = parse_json(teach("You write realistic, diverse training data. Output only JSON.",
+            f"A home-server assistant just had this exchange:\nUser: {q1}\nAssistant: {a1}\n\n"
+            f"Write 4 different follow-up messages the user might send next. Each must need FRESH data from one tool "
+            f"(the same tool {t1} again for more detail or a narrower/different item, or another tool), never something "
+            f"answerable from the reply above. Mix short context-dependent ones (\"which ones?\", \"and the movies?\", "
+            f"\"what about immich?\") with full questions. Tools:\n"
+            + "\n".join(f"- {t}: {guide_for(t)}" for t in FOLLOW_TOOLS)
+            + f"\n{STYLE}\nReturn JSON: {{\"items\": [{{\"q\": ..., \"tool\": ..., \"arg\": the title/name/query to pass or \"\"}}]}}",
+            1.0, True, 4000)) or {}
+        for it in out.get("items", []):
+            q, t = (it.get("q") or "").strip(), it.get("tool")
+            eid = f"follow:{'-'.join(sorted(words(q1 + ' ' + q)))[:120]}"
+            if not q or t not in FOLLOW_TOOLS or eid in done or near_eval(q):
+                continue
+            args = tool_call_args(t, {"arg": it.get("arg") or ""})
+            if args is None:
+                continue
+            try:
+                o = web_output(teach, t, args, q) if t == "web_lookup" else make_output(t, args, random.Random(rng.random()))
+            except Exception:
+                o = None
+            if not o:
+                continue
+            ans = answer_for(teach, q, [(t, args, o)], history=f"(Earlier: User: {q1} / Assistant: {a1})\n")
+            done.add(eid)
+            if good_answer(ans, q, o):
+                second = example(eid, q, [(t, args, o)], ans)["messages"]
+                write({"id": eid, "messages": first["messages"] + second})
+                have += 1
+        print(f"  follow-up: {have}/{n} ({teach.status()})", flush=True)
+
+
 def test():
     assert near_eval("how many episodes of Saltmarsh do I have") and not near_eval("is the pi overheating rn")
     out = "Immich: 3799 photos, 632 videos, 41.1 GB used"
@@ -412,7 +461,7 @@ if __name__ == "__main__":
     if a.test:
         test()
         sys.exit()
-    total = sum(PLAN.values()) + N_NOTOOL + N_MULTI
+    total = sum(PLAN.values()) + N_NOTOOL + N_MULTI + N_FOLLOW
     print(f"plan: {total} examples ({sum(PLAN.values())} tool, {N_NOTOOL} no-tool, {N_MULTI} two-tool), cap {a.max_calls} calls")
     if a.dry_run:
         print(ANSWER_RULES)
@@ -439,6 +488,8 @@ if __name__ == "__main__":
             gen_notool(teach, N_NOTOOL, done, write)
         if not a.only or a.only == "multi":
             gen_multi(teach, N_MULTI, done, write, rng)
+        if not a.only or a.only == "follow":
+            gen_followup(teach, N_FOLLOW, done, write, rng)
     except RuntimeError as e:
         print(f"stopped: {e}")
     finally:
