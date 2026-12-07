@@ -7,3 +7,4 @@ train/deepseek.env
 train/data/
 train/out/
 *.gguf
+eval/results/
