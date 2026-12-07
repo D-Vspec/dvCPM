@@ -223,7 +223,7 @@ def qbit_torrents(torrents):
 def qbit_query():
     o = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     login = urllib.parse.urlencode({"username": E("QBIT_USER", ""), "password": E("QBIT_PASS", "")}).encode()
-    if fetch(f"{QBIT}/api/v2/auth/login", {"Referer": QBIT}, login, o).strip() != "Ok.":
+    if fetch(f"{QBIT}/api/v2/auth/login", {"Referer": QBIT}, login, o).strip() not in ("Ok.", ""):  # newer: 204 + empty
         raise RuntimeError("login refused")
     return fetch(f"{QBIT}/api/v2/torrents/info", opener=o)
 
