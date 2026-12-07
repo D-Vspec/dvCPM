@@ -1,6 +1,6 @@
 # MiniCPM5-1B on llama.cpp. Web UI + OpenAI/Anthropic API at http://dvpi.local:8082 (LAN) and
 # https://dvpi-1.tailaae134.ts.net (tailnet only: `tailscale serve --bg --https=443 http://127.0.0.1:8082`).
-# Deploy: rsync this dir to ~/work/llm on the Pi, then `docker compose up -d` there.
+# Full write-up: docs/minicpm/README.md. Deploy: rsync this dir to ~/work/llm on the Pi, then `docker compose up -d` there.
 # Model file: ~/work/models/MiniCPM5-1B-Q8_0.gguf (Q8_0: ~2x F16 speed, no measurable quality loss).
 #
 # Tools (Llama Chat agent mode):
@@ -10,8 +10,8 @@
 #     (same path as on the Pi) minus immich/ (photos + DB dumps with password hashes/API keys).
 #     Never mount a folder holding secrets (~/work: .env, backups; ~/notes: trilium session secret):
 #     web_lookup could leak them via prompt injection.
-#   - MCP "web": web_lookup (URL -> page text, arXiv link/ID -> abstract, else Wikipedia search),
-#     from websearch_mcp.py.
+#   - MCP "web": web_lookup (URL -> page text, arXiv link/ID -> abstract, else Wikipedia search) and
+#     web_summarize (same fetch, named for summary requests), from websearch_mcp.py.
 #   - MCP "trilium": trilium_save (link -> Trilium note; arXiv/PDF links get the PDF attached). It only
 #     forwards the link to the trilium-saver sidecar below, which holds the Trilium token in
 #     trilium.env (gitignored). Keep the token out of this container: read_file can read any file here.
