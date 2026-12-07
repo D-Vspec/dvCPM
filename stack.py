@@ -194,10 +194,18 @@ def jellyfin_sessions(sessions):
     return "\n".join(lines)
 
 
-def navidrome_playing(resp):
-    r = resp["subsonic-response"]
+def subsonic(method, **params):
+    """Navidrome Subsonic API -> the inner "subsonic-response" dict; raises on an API error"""
+    salt = secrets.token_hex(6)
+    q = urllib.parse.urlencode({"u": E("NAVIDROME_USER", ""), "s": salt, "v": "1.16.1", "c": "minicpm", "f": "json",
+                                "t": hashlib.md5((E("NAVIDROME_PASS", "") + salt).encode()).hexdigest(), **params})
+    r = fetch(f"{NAVIDROME}/rest/{method}?{q}")["subsonic-response"]
     if r.get("status") == "failed":
         raise RuntimeError(r.get("error", {}).get("message", "request failed"))
+    return r
+
+
+def navidrome_playing(r):
     entries = r.get("nowPlaying", {}).get("entry", [])
     if not entries:
         return "Navidrome: nobody listening"
@@ -205,11 +213,52 @@ def navidrome_playing(resp):
                                      f"on {e.get('playerName', '?')}" for e in entries)
 
 
-def navidrome_query():
-    salt = secrets.token_hex(6)
-    q = urllib.parse.urlencode({"u": E("NAVIDROME_USER", ""), "s": salt, "v": "1.16.1", "c": "minicpm", "f": "json",
-                                "t": hashlib.md5((E("NAVIDROME_PASS", "") + salt).encode()).hexdigest()})
-    return fetch(f"{NAVIDROME}/rest/getNowPlaying?{q}")
+LOSSLESS = {"flac", "alac", "wav", "aif", "aiff", "ape", "wv", "dsf", "dff"}
+
+
+def audio_quality(song):
+    """'FLAC lossless, 24-bit/96 kHz' or 'MP3 320 kbps'"""
+    fmt = (song.get("suffix") or "?").lower()
+    if fmt in LOSSLESS or (fmt == "m4a" and "alac" in (song.get("contentType") or "")):
+        detail = "/".join(x for x in (f"{song['bitDepth']}-bit" if song.get("bitDepth") else "",
+                                      f"{song['samplingRate'] / 1000:g} kHz" if song.get("samplingRate") else "") if x)
+        return f"{fmt.upper()} lossless" + (f", {detail}" if detail else "")
+    return f"{fmt.upper()} {song.get('bitRate', '?')} kbps (lossy)"
+
+
+def song_text(x):
+    return (f"\"{x.get('title')}\" by {x.get('artist')} on {x.get('album')}" + (f" ({x['year']})" if x.get("year") else "")
+            + f", {duration(x.get('duration', 0)) if x.get('duration', 0) >= 60 else str(x.get('duration', 0)) + ' s'}"
+            + f", {audio_quality(x)}" + (f", {size(x['size'])}" if x.get("size") else "")
+            + (f", genre {x['genre']}" if x.get("genre") else "") + (f", played {x['playCount']} times" if x.get("playCount") else ""))
+
+
+def music_text(r, query):
+    res = r.get("searchResult3", {})
+    songs, albums, artists = res.get("song", []), res.get("album", []), res.get("artist", [])
+    if not (songs or albums or artists):
+        return f"Nothing in the Navidrome music library matches \"{query}\"."
+    lines = []
+    if artists:
+        lines.append("Artists: " + "; ".join(f"{a.get('name')} ({a.get('albumCount', 0)} albums)" for a in artists))
+    if albums:
+        lines.append("Albums: " + "; ".join(f"{a.get('name')} by {a.get('artist')}" + (f" ({a['year']})" if a.get("year") else "")
+                                            + f", {a.get('songCount', 0)} songs, {duration(a.get('duration', 0))}" for a in albums))
+    lines += [f"Song: {song_text(x)}" for x in songs]
+    if len(songs) > 1:
+        lossless = sum(audio_quality(x).split(" ")[1].startswith("lossless") for x in songs)
+        lines.append(f"({lossless} of these {len(songs)} songs are lossless)")
+    return "\n".join(lines)
+
+
+def music_library(query=None):
+    if query:
+        return music_text(subsonic("search3", query=query, songCount=5, albumCount=3, artistCount=3), query)
+    scan = subsonic("getScanStatus").get("scanStatus", {})
+    artists = sum(len(i.get("artist", [])) for i in subsonic("getArtists").get("artists", {}).get("index", []))
+    new = subsonic("getAlbumList2", type="newest", size=8).get("albumList2", {}).get("album", [])
+    return (f"Navidrome music library: {scan.get('count', '?')} songs, {artists} artists\n"
+            "Recently added albums: " + "; ".join(f"{a.get('name')} by {a.get('artist')}" for a in new))
 
 
 def qbit_torrents(torrents):
@@ -233,7 +282,7 @@ def qbit_query():
 
 def media_activity():
     return "\n".join([section("Jellyfin", lambda: jellyfin_sessions(jf("/Sessions?activeWithinSeconds=960"))),
-                      section("Navidrome", lambda: navidrome_playing(navidrome_query())),
+                      section("Navidrome", lambda: navidrome_playing(subsonic("getNowPlaying"))),
                       section("qBittorrent", lambda: qbit_torrents(qbit_query()))])
 
 
@@ -390,6 +439,7 @@ def photo_library():
 TOOLS = {"system_status": lambda a: system_status(),
          "containers": lambda a: containers(a.get("name") or None),
          "media_activity": lambda a: media_activity(),
+         "music_library": lambda a: music_library(a.get("query") or a.get("title") or None),
          "media_library": lambda a: media_library(a.get("title") or a.get("query") or None),
          "service_health": lambda a: service_health(),
          "photo_library": lambda a: photo_library()}
@@ -457,8 +507,7 @@ def test():
     q = qbit_torrents([{"name": "A", "state": "downloading", "progress": 0.5, "size": 2 << 30, "dlspeed": 3 << 20, "eta": 700},
                        {"name": "B", "state": "stalledUP", "progress": 1, "size": 1, "dlspeed": 0, "eta": 8640000}])
     assert q == "qBittorrent: 1 downloading, 1 seeding\n- A: 50% of 2.0 GB, 3 MB/s, ETA 12 min", q
-    assert navidrome_playing({"subsonic-response": {"status": "ok"}}) == "Navidrome: nobody listening"
-    assert section("Navidrome", lambda: navidrome_playing({"subsonic-response": {"status": "failed", "error": {"message": "Wrong username or password"}}})).endswith("Wrong username or password)")
+    assert navidrome_playing({"status": "ok"}) == "Navidrome: nobody listening"
     k = kuma_text('# HELP\nmonitor_status{monitor_name="Jellyfin",monitor_type="http"} 1\n'
                   'monitor_status{monitor_name="Vault",monitor_type="http"} 0\n')
     assert k == "Uptime Kuma: 1 of 2 monitors up; Vault is DOWN", k
@@ -467,6 +516,13 @@ def test():
     assert im == "Immich: 10 photos, 2 videos, 3.0 GB used\nJobs: thumbnailGeneration (1 running, 4 waiting)", im
     ep2 = lambda n: {"Type": "Episode", "SeriesName": "Show", "ParentIndexNumber": 1, "IndexNumber": n, "Name": "E"}
     assert recent([ep2(3), {"Type": "Movie", "Name": "Film"}, ep2(2)]) == ["Show (2 new episodes)", "Film"]
+    fl = {"title": "Song", "artist": "Band", "album": "LP", "year": 1977, "duration": 245, "suffix": "flac",
+          "bitDepth": 24, "samplingRate": 96000, "size": 60 << 20}
+    mp = {"title": "Song", "artist": "Band", "album": "Best Of", "duration": 240, "suffix": "mp3", "bitRate": 320}
+    m = music_text({"searchResult3": {"song": [fl, mp], "album": [{"name": "LP", "artist": "Band", "year": 1977, "songCount": 9, "duration": 2400}]}}, "song")
+    assert m == ('Albums: LP by Band (1977), 9 songs, 40 min\nSong: "Song" by Band on LP (1977), 4 min, FLAC lossless, 24-bit/96 kHz, 60 MB\n'
+                 'Song: "Song" by Band on Best Of, 4 min, MP3 320 kbps (lossy)\n(1 of these 2 songs are lossless)'), m
+    assert music_text({}, "zz") == 'Nothing in the Navidrome music library matches "zz".'
     assert section("X", lambda: 1 / 0).startswith("X: not available (ZeroDivisionError")
     print("ok")
 

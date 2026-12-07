@@ -164,6 +164,12 @@ STACK_TOOLS = [
         "library totals and recently added items."),
      "inputSchema": {"type": "object", "properties": {
          "title": {"type": "string", "description": "Movie or show title, e.g. Breaking Bad"}}}},
+    {"name": "music_library", "description": (
+        "Find songs, albums and artists in the Navidrome music library: which album a song is on, length, "
+        "format and whether it's lossless (FLAC) or lossy (MP3), bit depth and sample rate, play count. Pass a song, "
+        "album or artist name. Without a query, returns library totals and recently added albums."),
+     "inputSchema": {"type": "object", "properties": {
+         "query": {"type": "string", "description": "Song, album or artist name, e.g. Bohemian Rhapsody"}}}},
     {"name": "service_health", "description": (
         "Whether the self-hosted services are up or down (Uptime Kuma monitors) and any unhealthy or "
         "restarting containers. Use for 'is anything down', 'is X working', outages."), "inputSchema": _NONE},
@@ -221,7 +227,7 @@ def test():
     assert handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, SAVE_TOOLS, call_save)["result"]["tools"][0]["name"] == "save"
     assert [t["name"] for t in handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, STACK_TOOLS, call_stack)["result"]["tools"]] == \
-        ["system_status", "containers", "media_activity", "media_library", "service_health", "photo_library"]
+        ["system_status", "containers", "media_activity", "media_library", "music_library", "service_health", "photo_library"]
     print("ok")
 
 
