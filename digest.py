@@ -3,7 +3,7 @@
 
 Trilium layout (found by label, created if missing):
   Daily Feed (#dailyFeedRoot)
-    Feed Item template (#feedTemplate, archived): promoted boolean "Keep" checkbox
+    (template) Feed Item (#feedTemplate, at the bottom): promoted boolean "Keep" checkbox
     2026-12-08 Tue (#feedDay=2026-12-08, book view)
       one small note per item (#feedItem #kind=postmortem|blog|paper #pageUrl, ~template)
 Tick Keep on an item -> within 5 min it moves to Knowledge Base/Blogs (blogs, postmortems) or
@@ -173,7 +173,9 @@ def ensure_layout():
         labels=[("dailyFeedRoot", ""), ("sorted", ""), ("sortDirection", "desc"), ("iconClass", "bx bx-news")])
     tpl = find_own("feedTemplate")
     if not tpl:
-        tpl = create(root, "Feed Item template", labels=[("feedTemplate", ""), ("template", ""), ("archived", ""),
+        # no #archived to hide it: items inherit all the template's labels, so they'd be hidden too.
+        # "(" sorts after the date titles in the desc-sorted feed, so it sits at the bottom.
+        tpl = create(root, "(template) Feed Item", labels=[("feedTemplate", ""), ("template", ""),
                                                          ("label:keep", "promoted,alias=Keep,single,boolean")])
     papers = find_own("kbPapers") or create(
         KB, "Papers", labels=[("kbPapers", ""), ("kbCategory", "3"), ("iconClass", "bx bx-file")])
