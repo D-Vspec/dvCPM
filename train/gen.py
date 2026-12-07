@@ -157,7 +157,8 @@ def near_eval(q):
 # ---- answer filter -----------------------------------------------------------------------------
 
 NUM = re.compile(r"\d+(?:[.,]\d+)?")
-NARRATE = re.compile(r"\b(tool|function|the output|the system shows|according to the (data|output))\b|\b(stack_|web_lookup|trilium_save)", re.I)
+NARRATE = re.compile(r"\b(tool|function|the output|the system shows|according to the (data|output))\b|\b(stack_|web_lookup|trilium_save)|"
+                     r"mismatch|doesn't match|does not match|usually points|heads up|seems (wrong|off|incorrect)", re.I)
 
 
 def numbers_ok(answer, *sources):
@@ -225,7 +226,8 @@ def web_output(teach, tool, args, q):
         return W.format_hits(hits) + W.NUDGE if hits else None
     if kind == "arxiv":
         d = parse_json(teach("You simulate the arXiv API. Output only JSON.",
-                             f"arXiv paper {arg} (user asked: {q}). Invent a plausible recent ML paper. Return JSON: "
+                             f"arXiv paper {arg} (user asked: {q}). If you know the real paper with this ID, use its real title, authors, date "
+                             "and abstract; otherwise invent a plausible recent ML paper. Return JSON: "
                              "{\"title\": ..., \"authors\": \"A, B, C\", \"published\": \"YYYY-MM-DD\", \"abstract\": 150-250 words}",
                              0.9, True, 3000)) or {}
         if not d.get("abstract"):
