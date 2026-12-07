@@ -75,7 +75,8 @@ def save(link):
     url = f"https://arxiv.org/abs/{arg}" if kind == "arxiv" else arg
     found = etapi("GET", "/notes?" + urllib.parse.urlencode({"search": f'#pageUrl="{url}"', "limit": 1}))["results"]
     if found:
-        return f"Already in Trilium: \"{found[0]['title']}\" (nothing new saved)."
+        where = ", ".join(etapi("GET", f"/notes/{pid}")["title"] for pid in found[0]["parentNoteIds"])
+        return f"Already in Trilium: \"{found[0]['title']}\", under \"{where}\" (nothing new saved)."
     pdf = None
     if kind == "arxiv":
         m = w.arxiv_meta(arg)
