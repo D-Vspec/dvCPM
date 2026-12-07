@@ -8,3 +8,4 @@ train/data/
 train/out/
 *.gguf
 eval/results/
+train/.venv/

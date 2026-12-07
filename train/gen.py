@@ -29,9 +29,9 @@ FORCE = {"stack_containers": "name", "stack_media_library": "title", "stack_musi
 
 # examples per tool; arg tools get more (the 1B model must also pull out the title/link)
 PLAN = {"stack_system_status": 110, "stack_containers": 150, "stack_media_activity": 120, "stack_media_library": 160,
-        "stack_music_library": 150, "stack_service_health": 110, "stack_photo_library": 100, "web_lookup": 150,
+        "stack_music_library": 150, "stack_service_health": 110, "stack_photo_library": 100, "web_lookup": 320,
         "web_summarize": 150, "trilium_save": 150, "file_glob_search": 50, "grep_search": 50, "read_file": 50}
-N_NOTOOL, N_MULTI = 320, 200
+N_NOTOOL, N_MULTI = 160, 200  # the user wants every factual question looked up: no-tool is small talk only
 
 # what each tool is for, and what it is NOT for (the confusions seen in the baseline eval)
 GUIDE = {
@@ -53,8 +53,12 @@ GUIDE = {
     "stack_service_health": "are services up or down, outages, is anything broken/offline, Uptime Kuma, is <service> working.",
     "stack_photo_library": "the Immich photo library: number of photos/videos, storage used, backup size, processing jobs "
                            "(thumbnails, face detection, smart search), per-user counts.",
-    "web_lookup": "look up facts on the web/Wikipedia (people, places, history, science, definitions) or read a link. arg = "
-                  "short search keywords, or the URL / arXiv ID if one is given. Not for anything about the user's own server.",
+    "web_lookup": "ANY factual question, even easy ones the assistant might think it knows: people, places, history, "
+                  "science, geography, definitions, what an acronym stands for, how a technology works (what is RAID, "
+                  "what is a LoRA, what is jellyfin), how-to and command questions (how do I restart a docker container), "
+                  "comparisons (is 1080p better than 720p), dates, records, sports, current events; or read a link given. "
+                  "arg = short search keywords (2-5 words, like a Wikipedia search), or the URL / arXiv ID if one is given. "
+                  "Not for anything about the user's own server or library.",
     "web_summarize": "summarize / explain / tl;dr a link the user gives (blog post, article, arXiv paper). Always include an "
                      "http(s) link or arXiv ID in the message; arg = that link or ID. Invent plausible URLs.",
     "trilium_save": "save / clip / bookmark / keep / add a link or arXiv paper to Trilium or their notes / knowledge base. "
@@ -199,6 +203,38 @@ def tool_call_args(tool, item):
     return {}
 
 
+sys.path.insert(0, os.path.join(HERE, ".."))
+import websearch_mcp as W  # noqa: E402
+
+
+def web_output(teach, tool, args, q):
+    """realistic web tool output written by the teacher (public facts only), in the real tool's format"""
+    val = next(iter(args.values()), "")
+    kind, arg = W.route(val)
+    if kind == "search":
+        d = parse_json(teach("You simulate Wikipedia search results. Output only JSON.",
+                             f"Search query: {arg}\n(user asked: {q})\nReturn the 4 Wikipedia articles a search would return, "
+                             "most relevant first, each with its exact title and the first 2-3 sentences of its intro, with "
+                             "accurate facts and dates. Return JSON: {\"hits\": [{\"title\": ..., \"extract\": ...}]}",
+                             0.4, True, 3000)) or {}
+        hits = [{"title": h["title"], "extract": h.get("extract", "")} for h in d.get("hits", []) if h.get("title")]
+        return W.format_hits(hits) + W.NUDGE if hits else None
+    if kind == "arxiv":
+        d = parse_json(teach("You simulate the arXiv API. Output only JSON.",
+                             f"arXiv paper {arg} (user asked: {q}). Invent a plausible recent ML paper. Return JSON: "
+                             "{\"title\": ..., \"authors\": \"A, B, C\", \"published\": \"YYYY-MM-DD\", \"abstract\": 150-250 words}",
+                             0.9, True, 3000)) or {}
+        if not d.get("abstract"):
+            return None
+        return (f"{d['title']}\nAuthors: {d.get('authors', '')}\nPublished: {d.get('published', '')}\n"
+                f"https://arxiv.org/abs/{arg}\n\nAbstract: {d['abstract']}") + W.NUDGE
+    d = parse_json(teach("You simulate the readable text of a web page. Output only JSON.",
+                         f"URL: {arg} (user asked: {q}). Write the main text of a plausible page at this URL: a blog post, "
+                         "postmortem or article, 250-450 words, plain text, starting with its title on the first line. "
+                         "Return JSON: {\"text\": ...}", 0.9, True, 3000)) or {}
+    return (re.sub(r"\s+", " ", d["text"]).strip() + W.NUDGE) if d.get("text") else None
+
+
 def make_output(tool, args, rng):
     gen = fakes.GENERATORS[tool]
     kw = {}
@@ -265,8 +301,11 @@ def gen_tool(teach, tool, n, done, write, rng):
 
 def one(teach, tool, job, rng):
     _, q, args = job
-    out = make_output(tool, args, random.Random(rng.random()))
     try:
+        out = (web_output(teach, tool, args, q) if tool in ("web_lookup", "web_summarize")
+               else make_output(tool, args, random.Random(rng.random())))
+        if out is None:
+            return "", None
         return out, answer_for(teach, q, [(tool, args, out)])
     except RuntimeError as e:
         if "cap" in str(e) or "API 4" in str(e):
@@ -276,11 +315,13 @@ def one(teach, tool, job, rng):
 
 def gen_notool(teach, n, done, write):
     have = sum(1 for k in done if k.startswith("none:"))
-    topics = ["greetings, thanks and small talk", "general knowledge questions a model can answer from memory",
-              "quick maths and unit conversions", "short coding questions (python, bash, docker commands)",
-              "writing tasks: a haiku, a name, a short message", "explanations of tech concepts (what is RAID, what is a LoRA, "
-              "what does FLAC mean, what is jellyfin) that need no lookup", "questions about the assistant itself",
-              "advice and opinions (what to watch, how to organise files)"]
+    # no factual questions here: those are web_lookup examples (user's rule: every factual question gets looked up)
+    topics = ["greetings, thanks, goodbyes and small talk (hi, thanks, ok cool, good night)",
+              "pure arithmetic and unit conversions with the numbers given (17*23, 100 F in C, 2.5 GB in MB)",
+              "creative writing tasks: a haiku, a name for a pet or server, a birthday message, a short joke",
+              "questions about the assistant itself (who are you, what can you do, what tools do you have)",
+              "requests to rephrase, translate or shorten a sentence the user gives",
+              "writing a tiny piece of code or a shell one-liner the user describes (no facts to look up)"]
     i = 0
     while have < n and i < 40:
         topic = topics[i % len(topics)]
