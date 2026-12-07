@@ -420,8 +420,11 @@ def gen_followup(teach, n, done, write, rng):
             args = tool_call_args(t, {"arg": it.get("arg") or ""})
             if args is None:
                 continue
-            try:
-                o = web_output(teach, t, args, q) if t == "web_lookup" else make_output(t, args, random.Random(rng.random()))
+            prev = first["messages"][1]["tool_calls"][0]["function"]
+            same = t == prev["name"] and args == json.loads(prev["arguments"] or "{}")
+            try:  # same call again -> same data, or the "library" changes between turns and answers contradict
+                o = first["messages"][2]["content"] if same else (
+                    web_output(teach, t, args, q) if t == "web_lookup" else make_output(t, args, random.Random(rng.random())))
             except Exception:
                 o = None
             if not o:
