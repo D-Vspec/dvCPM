@@ -68,7 +68,7 @@ def _snapshot(r, extra=None):
     for c in running:
         for _ in range(1 if c == "minicpm" else r.choice([1, 1, 2])):
             ram = 2100 * MB + r.randint(-60, 60) * MB if c == "minicpm" else int(r.lognormvariate(4.3, 1.0) * MB)
-            cpu = r.uniform(150, 320) if c == "minicpm" else min(95.0, busy * r.choice([0, 0, 0.1, 0.4, 1.5, 3.2, 12.5, 48.0]) * r.random())
+            cpu = r.uniform(0, 3) if c == "minicpm" else min(95.0, busy * r.choice([0, 0, 0.1, 0.4, 1.5, 3.2, 12.5, 48.0]) * r.random())
             procs.append([pid, "1000", 20, 0, ram * 3, ram, 0, "S", round(cpu, 1),
                           0, 0, 4, CMD.get(c, c)])
             owner[pid] = _cid(c)
@@ -81,7 +81,7 @@ def _snapshot(r, extra=None):
     used = sum(p[5] for p in procs) + r.randint(300, 900) * MB
     snap = {"mem": {"total": total, "used": min(used, total - 200 * MB), "available": max(total - used - r.randint(0, 400) * MB, 150 * MB),
                     "swap_total": 0, "swap_used": 0},
-            "cpu": _cpu(r, procs), "load": [round(r.uniform(1.5, 5.5), 2) for _ in range(3)],
+            "cpu": _cpu(r, procs), "load": [round(r.uniform(0.1, 3.5), 2) for _ in range(3)],
             "temp": round(r.uniform(42, 79), 1), "uptime": r.randint(600, 40 * 86400), "procs": procs}
     return snap, names, owner
 

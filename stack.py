@@ -10,8 +10,8 @@ call the fixed read-only tools below. Sources:
   services   Jellyfin, qBittorrent, Navidrome, Uptime Kuma, Immich APIs by container name
 Self-check: python3 stack.py --test
 """
-import hashlib, http.cookiejar, json, os, re, secrets, sys, urllib.parse, urllib.request
-from collections import Counter, defaultdict
+import hashlib, http.cookiejar, json, os, re, secrets, sys, threading, time, urllib.parse, urllib.request
+from collections import Counter, defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 E = os.environ.get
@@ -87,23 +87,47 @@ def load_snapshot():
     return json.load(open(LANSTATS))["system"]
 
 
+# The tool runs right after MiniCPM used every core to write the tool call, so "now" always looks busy.
+# Keep 2 min of lanstats snapshots (written every 2 s) and report the Pi as it was before MiniCPM started.
+HISTORY = deque(maxlen=60)  # (time, snapshot, MiniCPM cpu% summed over its processes)
+
+
+def watch():
+    names, named_at = {}, 0.0
+    while True:
+        try:
+            if time.time() - named_at > 60:
+                names, named_at = section_names(), time.time()
+            snap = load_snapshot()
+            HISTORY.append((time.time(), snap, sum(p["cpu"] for p in processes(snap, names) if p["container"] == SELF)))
+        except Exception:
+            pass  # lanstats restarting: just a gap in the history
+        time.sleep(2)
+
+
+def quiet_snapshot(history=HISTORY, idle=20.0):
+    """-> (snapshot, note): the newest one where MiniCPM was idle; the latest with a note if it has been busy throughout"""
+    for _, snap, cpu in reversed(history):
+        if cpu < idle:
+            return snap, ""
+    if history:
+        return history[-1][1], "(MiniCPM has been busy for 2+ minutes, so CPU, load and temperature include it)"
+    return load_snapshot(), ""  # --call / just started
+
+
 def system_status(snap=None, names=None, owner=container_of, disks=None):
-    snap = snap or load_snapshot()
+    note = ""
+    if snap is None:
+        snap, note = quiet_snapshot()
     names = names if names is not None else section_names()
     m = snap["mem"]
     up = snap["uptime"]
     procs = processes(snap, names, owner)
     mine = [p for p in procs if p["container"] == SELF]
     rest = [p for p in procs if p["container"] != SELF]
-    # the snapshot is taken right after MiniCPM generated the tool call, so it always looks busy: report the rest.
-    # cpu[0] is the whole machine (0-100%), process cpu% is per core (htop style, up to 100% x cores)
-    busy = snap["cpu"][0]["user"] + snap["cpu"][0]["system"]
-    cores = max(1, len(snap["cpu"]) - 1)
-    others = max(0.0, busy - sum(p["cpu"] for p in mine) / cores)
-    cpu = f"CPU: {others:.0f}% busy not counting MiniCPM ({busy:.0f}% in total)" if mine else f"CPU: {busy:.0f}% busy"
     lines = [f"RAM: {size(m['used'])} used of {size(m['total'])} ({size(m['available'])} available)"
              + (f", swap {size(m['swap_used'])} of {size(m['swap_total'])}" if m["swap_total"] else ", no swap"),
-             cpu + f", load {' '.join(f'{x:.2f}' for x in snap['load'])}"
+             f"CPU: {snap['cpu'][0]['user'] + snap['cpu'][0]['system']:.0f}% busy, load {' '.join(f'{x:.2f}' for x in snap['load'])}"
              + (f", temperature {snap['temp']:.0f} °C" if snap.get("temp") else ""),
              f"Uptime: {int(up // 86400)} d {int(up % 86400 // 3600)} h"]
     lines += disk_lines() if disks is None else disks
@@ -113,9 +137,9 @@ def system_status(snap=None, names=None, owner=container_of, disks=None):
     lines.append("Top processes by CPU: " + "; ".join(f"{i}. {label(p)} {p['cpu']:.1f}%"
                  for i, p in enumerate(sorted(rest, key=lambda p: -p["cpu"])[:5], 1)))
     if mine:
-        lines.append(f"(MiniCPM itself: {size(sum(p['res'] for p in mine))} RAM, "
-                     f"{sum(p['cpu'] for p in mine):.1f}% CPU; not listed above. Answering you is what raises the load and "
-                     f"temperature, so judge how the Pi is doing from the numbers without MiniCPM)")
+        lines.append(f"(MiniCPM itself: {size(sum(p['res'] for p in mine))} RAM, not listed above)")
+    if note:
+        lines.append(note)
     return "\n".join(lines)
 
 
@@ -471,6 +495,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def test():
+    h = deque([(1, "before", 3.0), (2, "busy1", 380.0), (3, "busy2", 350.0)])
+    assert quiet_snapshot(h) == ("before", "")
+    assert quiet_snapshot(deque([(1, "busy", 390.0)]))[1].startswith("(MiniCPM has been busy")
     names = {"a" * 64: ("komga", "running", "Up 3 days"), "b" * 64: ("minicpm", "running", "Up 2 hours"),
              "c" * 64: ("jellyfin", "running", "Up 3 days (unhealthy)")}
     own = {1: "a" * 64, 2: "b" * 64, 3: "c" * 64, 4: None}
@@ -482,7 +509,7 @@ def test():
                       [4, "root", 0, 0, 0, 30 << 20, 0, "S", 0.1, 0, 0, 1, "/usr/bin/python3 /usr/local/lib/lanstats/collector"]]}
     s = system_status(snap, names, own.get, disks=[])
     assert "1. java (komga) 476 MB" in s and "llama" not in s.split("(MiniCPM")[0], s
-    assert "(MiniCPM itself: 2.1 GB RAM, 50.0% CPU" in s and "python3 collector (host)" in s, s
+    assert "(MiniCPM itself: 2.1 GB RAM, not listed" in s and "python3 collector (host)" in s, s
     c = containers(snap=snap, names=names, owner=own.get)
     assert c.splitlines()[0] == "3 containers running; PROBLEMS: jellyfin (Up 3 days (unhealthy))", c
     assert c.splitlines()[1].startswith("komga:") and "MiniCPM itself: RAM 2.1 GB" in c, c
@@ -542,4 +569,5 @@ if __name__ == "__main__":
         i = sys.argv.index("--call")
         print(TOOLS[sys.argv[i + 1]](json.loads(sys.argv[i + 2]) if len(sys.argv) > i + 2 else {}))
         sys.exit()
+    threading.Thread(target=watch, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
