@@ -2,6 +2,7 @@
 # https://dvpi-1.tailaae134.ts.net (tailnet only: `tailscale serve --bg --https=443 http://127.0.0.1:8082`).
 # Full write-up: README.md. Deploy: rsync this repo to ~/work/llm on the Pi, then `docker compose up -d` there.
 # Model file: ~/work/models/MiniCPM5-1B-Q8_0.gguf (Q8_0: ~2x F16 speed, no measurable quality loss).
+# LoRA: ~/work/models/minicpm-stack-lora.gguf (22 MB, from train/: tool use for the stack). Rollback: drop --lora.
 #
 # Tools (Llama Chat agent mode):
 #   - built-in, read-only: file_glob_search, read_file, grep_search (get_info left out: it only
@@ -35,6 +36,7 @@ services:
       - /mnt/data/immich:ro,size=4k    # hides immich/ inside the container
     command: >
       -m /models/MiniCPM5-1B-Q8_0.gguf --alias minicpm5-1b
+      --lora /models/minicpm-stack-lora.gguf
       --host 0.0.0.0 --port 8080
       -t 4 -np 1 -c 16384 --jinja
       --chat-template-kwargs '{"enable_thinking":false}'
