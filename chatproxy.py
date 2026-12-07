@@ -83,7 +83,8 @@ class Handler(BaseHTTPRequestHandler):  # HTTP/1.0: one request per connection, 
         up = http.client.HTTPConnection(UPSTREAM, timeout=900)
         try:
             up.request(self.command, self.path, body or None,
-                       {k: v for k, v in self.headers.items() if k.lower() not in HOP and k.lower() != "host"})
+                       # keep the browser's Host: llama-server 403s requests whose Origin doesn't match it
+                       {k: v for k, v in self.headers.items() if k.lower() not in HOP})
             r = up.getresponse()
         except OSError as e:
             return self.reply(502, "text/plain", f"MiniCPM not reachable: {e}".encode())
