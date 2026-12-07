@@ -12,7 +12,7 @@ import argparse, json, os, random
 
 import torch
 from peft import LoraConfig, get_peft_model
-from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
+from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainerCallback, TrainingArguments
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = "openbmb/MiniCPM5-1B"
@@ -63,6 +63,7 @@ if __name__ == "__main__":
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--max-len", type=int, default=4096)
     ap.add_argument("--out", default=os.path.join(HERE, "out", "lora"))
+    ap.add_argument("--val-every", type=int, default=25, help="steps between validation-loss measurements")
     ap.add_argument("--ckpt", action="store_true", help="gradient checkpointing: needed if llama-server shares the GPU")
     a = ap.parse_args()
 
@@ -95,11 +96,31 @@ if __name__ == "__main__":
     args = TrainingArguments(
         output_dir=os.path.join(HERE, "out", "ckpt"), num_train_epochs=a.epochs, max_steps=a.max_steps,
         per_device_train_batch_size=1, gradient_accumulation_steps=16, learning_rate=a.lr, lr_scheduler_type="cosine",
-        warmup_ratio=0.03, bf16=True, logging_steps=10, eval_strategy="no",
+        warmup_ratio=0.03, bf16=True, logging_steps=1, eval_strategy="no",
         save_strategy="no", report_to=[], dataloader_num_workers=0, remove_unused_columns=False)
-    trainer = CompletionTrainer(model=model, args=args, train_dataset=Data(train), data_collator=collate)
-    print(f"val loss before: {val_loss():.4f}")
+    metrics = open(os.path.join(os.path.dirname(a.out), "metrics.jsonl"), "w")
+
+    def record(**row):  # one JSON line per event, for graphing loss/convergence later
+        metrics.write(json.dumps(row) + "\n")
+        metrics.flush()
+
+    class Metrics(TrainerCallback):
+        def on_log(self, args, state, control, logs=None, **kw):
+            record(**{"step": state.global_step, "epoch": state.epoch} | {k: float(v) for k, v in (logs or {}).items()})
+
+        def on_step_end(self, args, state, control, **kw):
+            if state.global_step % a.val_every == 0:
+                v = val_loss()
+                record(step=state.global_step, epoch=state.epoch, val_loss=v)
+                print(f"step {state.global_step}: val loss {v:.4f}", flush=True)
+
+    trainer = CompletionTrainer(model=model, args=args, train_dataset=Data(train), data_collator=collate, callbacks=[Metrics()])
+    v = val_loss()
+    record(step=0, epoch=0.0, val_loss=v, run=vars(a), n_train=len(train), n_val=len(val))
+    print(f"val loss before: {v:.4f}")
     trainer.train()
-    print(f"val loss after: {val_loss():.4f}")
+    v = val_loss()
+    record(step=trainer.state.global_step, epoch=trainer.state.epoch, val_loss=v)
+    print(f"val loss after: {v:.4f}")
     model.save_pretrained(a.out)
     print("saved", a.out)
