@@ -63,6 +63,7 @@ if __name__ == "__main__":
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--max-len", type=int, default=4096)
     ap.add_argument("--out", default=os.path.join(HERE, "out", "lora"))
+    ap.add_argument("--ckpt", action="store_true", help="gradient checkpointing: needed if llama-server shares the GPU")
     a = ap.parse_args()
 
     tok = AutoTokenizer.from_pretrained(BASE)
@@ -76,8 +77,9 @@ if __name__ == "__main__":
           f"{toks / 1e6:.1f}M tokens per epoch")
 
     model = AutoModelForCausalLM.from_pretrained(BASE, dtype=torch.bfloat16, attn_implementation="sdpa").cuda()
-    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-    model.enable_input_require_grads()
+    if a.ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05,
                                              target_modules="all-linear", task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
