@@ -62,13 +62,15 @@ if __name__ == "__main__":
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--max-len", type=int, default=4096)
+    ap.add_argument("--data", default=os.path.join(HERE, "data", "sft.jsonl"))
     ap.add_argument("--out", default=os.path.join(HERE, "out", "lora"))
+    ap.add_argument("--metrics", default=os.path.join(HERE, "out", "metrics.jsonl"))
     ap.add_argument("--val-every", type=int, default=25, help="steps between validation-loss measurements")
     ap.add_argument("--ckpt", action="store_true", help="gradient checkpointing: needed if llama-server shares the GPU")
     a = ap.parse_args()
 
     tok = AutoTokenizer.from_pretrained(BASE)
-    rows = [json.loads(l) for l in open(os.path.join(HERE, "data", "sft.jsonl"))]
+    rows = [json.loads(l) for l in open(a.data)]
     random.Random(0).shuffle(rows)
     data = encode(tok, rows, a.max_len)
     n_val = max(20, len(data) // 30)
@@ -98,7 +100,7 @@ if __name__ == "__main__":
         per_device_train_batch_size=1, gradient_accumulation_steps=16, learning_rate=a.lr, lr_scheduler_type="cosine",
         warmup_ratio=0.03, bf16=True, logging_steps=1, eval_strategy="no",
         save_strategy="no", report_to=[], dataloader_num_workers=0, remove_unused_columns=False)
-    metrics = open(os.path.join(os.path.dirname(a.out), "metrics.jsonl"), "w")
+    metrics = open(a.metrics, "w")
 
     def record(**row):  # one JSON line per event, for graphing loss/convergence later
         metrics.write(json.dumps(row) + "\n")
