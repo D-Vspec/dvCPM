@@ -14,7 +14,7 @@ Knowledge Base/Papers (papers), upgraded to full article text / abstract + PDF. 
   python3 digest.py --once    build today's feed now (if missing) and process keeps
   python3 digest.py --test    self-check
 """
-import base64, concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.parse, urllib.request
+import base64, concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -234,6 +234,47 @@ def render_pdf(title, content):
     return pdf
 
 
+# ---------- pifiles cleanup ----------
+PDF_DIRS = ("blogs/", "papers/")  # only what store_pdf writes; anything else on pifiles is left alone
+
+
+def pifiles_list(prefix):
+    """all file paths under prefix on pifiles, walking its HTML directory listings"""
+    with urllib.request.urlopen(f"{saver.FILES_URL}/{prefix}", timeout=30) as r:
+        names = re.findall(r'href="([^"]+)"', r.read().decode())
+    out = []
+    for n in names:
+        out += pifiles_list(prefix + n) if n.endswith("/") else [prefix + n]
+    return out
+
+
+def orphans(files, linked_urls, public):
+    """files no note links to; [] if no note links anything (a failed search must not wipe everything)"""
+    linked = {u.removeprefix(public.rstrip("/") + "/") for u in linked_urls}
+    return [] if not linked else [f for f in files if f not in linked]
+
+
+def sweep_pdfs():
+    """delete PDFs on pifiles whose Trilium note is gone (deleted by hand, or purged)"""
+    if not (saver.FILES_URL and saver.FILES_TOKEN):
+        return
+    try:
+        files = [f for d in PDF_DIRS for f in pifiles_list(d)]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:  # 404: no PDFs stored yet
+            raise
+        return
+    linked = [a["value"] for n in find("#pdfUrl", limit=100000) for a in n["attributes"] if a["name"] == "pdfUrl"]
+    gone = orphans(files, linked, saver.FILES_PUBLIC_URL or saver.FILES_URL)
+    if files and not linked:
+        log(f"pdf sweep skipped: {len(files)} PDFs but no note has #pdfUrl (search problem?)")
+    for f in gone:
+        req = urllib.request.Request(f"{saver.FILES_URL}/{f}", method="DELETE",
+                                     headers={"Authorization": f"Bearer {saver.FILES_TOKEN}"})
+        urllib.request.urlopen(req, timeout=30).close()
+        log(f"deleted orphan PDF {f}")
+
+
 # ---------- Trilium ----------
 def find(search, ancestor=None, limit=50):
     q = {"search": search, "limit": limit, "includeArchivedNotes": "true"}  # the template is archived
@@ -347,6 +388,10 @@ def run_daily(today=None):
         log(f"deleted old feed day {old['title']}")
     if find(f'#feedDay="{today}"', root):
         return  # already built today
+    try:  # once a day, before building the feed
+        sweep_pdfs()
+    except Exception as e:
+        log(f"pdf sweep failed: {e!r}")
     seen = json.load(open(STATE)) if os.path.exists(STATE) else []
     seen_set, now = set(seen), dt.datetime.now(dt.timezone.utc)
     try:
@@ -456,6 +501,10 @@ def test():
     assert plain_format("https://e/a.png?w=715&f=webp&fit=cover") == "https://e/a.png?w=715&fit=cover"
     assert plain_format("https://e/_image?href=https%3A%2F%2Fe%2Fm%2Fx.png&w=715&f=webp") == "https://e/m/x.png"
     assert next(m for k, m in IMG_TYPES.items() if png.startswith(k)) == "image/png"
+    pub = "https://h:8443"
+    files = ["blogs/2026-12/a.pdf", "blogs/2026-12/b.pdf", "papers/2026-12/c.pdf"]
+    assert orphans(files, [pub + "/blogs/2026-12/a.pdf", pub + "/papers/2026-12/c.pdf"], pub + "/") == ["blogs/2026-12/b.pdf"]
+    assert orphans(files, [], pub) == []  # nothing linked at all: don't delete anything
     page = pdf_html("A <b>post</b>", "<p>Body</p>")
     assert "<h1>A &lt;b&gt;post&lt;/b&gt;</h1><p>Body</p>" in page and "<meta charset='utf-8'>" in page
     ask = hn_item({"objectID": "1", "title": "Ask HN: x", "story_text": "First.<p>Second &amp; more", "points": 9,
