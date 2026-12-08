@@ -23,7 +23,7 @@ MAX_BYTES = 50 * 2**20
 # pifiles (separate repo/stack): PDFs go there instead of into Trilium's database on the SD card
 FILES_URL = os.environ.get("FILES_URL", "")  # http://files:8000 on the internal "pifiles" network
 FILES_TOKEN = os.environ.get("FILES_TOKEN", "")
-FILES_PUBLIC_URL = os.environ.get("FILES_PUBLIC_URL", "")  # what you open: https://dvpi-1.tailaae134.ts.net:8443
+FILES_PUBLIC_URL = os.environ.get("FILES_PUBLIC_URL", "")  # the link in notes: http://dvpi.local:8095 (LAN)
 
 
 def etapi(method, path, body=None, ctype=None):
@@ -145,8 +145,25 @@ def pdf_link(public_url):
     return f'<p>PDF: <a href="{html.escape(public_url)}">{html.escape(public_url.rsplit("/", 1)[-1])}</a></p>'
 
 
+PDF_LINK = re.compile(r'<p>PDF: <a href="[^"]*">[^<]*</a></p>')
+
+
+def with_pdf_link(content, public_url):
+    """note HTML with exactly one PDF link, at the top"""
+    return pdf_link(public_url) + PDF_LINK.sub("", content)
+
+
+def set_pdf_link(note_id, public_url):
+    etapi("PUT", f"/notes/{note_id}/content",
+          with_pdf_link(etapi("GET", f"/notes/{note_id}/content").decode(), public_url).encode(), "text/plain")
+    for a in etapi("GET", f"/notes/{note_id}")["attributes"]:
+        if a["name"] == "pdfUrl" and a["noteId"] == note_id:
+            etapi("DELETE", f"/attributes/{a['attributeId']}")
+    label(note_id, "pdfUrl", public_url)
+
+
 def store_pdf(note_id, pdf, title, folder, url):
-    """PDF -> pifiles at {folder}/{YYYY-MM}/{slug}.pdf, linked from the note (+ #pdfUrl). Falls back to a Trilium
+    """PDF -> pifiles at {folder}/{YYYY-MM}/{slug}.pdf, linked from the note (at the top, + #pdfUrl). Falls back to a Trilium
     attachment if pifiles isn't configured or the upload fails, so the PDF is never lost. -> public URL or None"""
     if FILES_URL and FILES_TOKEN:
         path = f"{folder}/{datetime.date.today():%Y-%m}/{slug(title, url)}.pdf"
@@ -155,9 +172,7 @@ def store_pdf(note_id, pdf, title, folder, url):
                 "Authorization": f"Bearer {FILES_TOKEN}", "Content-Type": "application/pdf"})
             urllib.request.urlopen(req, timeout=60).close()
             public = f"{FILES_PUBLIC_URL or FILES_URL}/{path}"
-            etapi("PUT", f"/notes/{note_id}/content",
-                  (etapi("GET", f"/notes/{note_id}/content").decode() + pdf_link(public)).encode(), "text/plain")
-            label(note_id, "pdfUrl", public)
+            set_pdf_link(note_id, public)
             return public
         except Exception as e:
             print(f"pifiles upload failed ({e}); attaching to Trilium instead", file=sys.stderr, flush=True)
@@ -229,6 +244,9 @@ def test():
     assert re.fullmatch(r"hacker-news-exit-signs-a-deep-dive-[0-9a-f]{6}", s), s
     assert slug("x" * 200, "u").startswith("x" * 80 + "-") and slug("???", "u").startswith("file-")
     assert pdf_link("https://h:8443/papers/2026-12/a.pdf") == '<p>PDF: <a href="https://h:8443/papers/2026-12/a.pdf">a.pdf</a></p>'
+    a = "https://h:8443/blogs/2026-12/a.pdf"
+    moved = with_pdf_link("<p>Source</p><p>Body</p>" + pdf_link(a), "http://dvpi.local:8095/blogs/2026-12/a.pdf")
+    assert moved == pdf_link("http://dvpi.local:8095/blogs/2026-12/a.pdf") + "<p>Source</p><p>Body</p>", moved
     # pifiles down -> the PDF is attached to the note instead
     global FILES_URL, FILES_TOKEN, attach_pdf
     keep, got = (FILES_URL, FILES_TOKEN, attach_pdf), []

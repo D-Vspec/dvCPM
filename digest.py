@@ -12,7 +12,8 @@ Knowledge Base/Papers (papers), upgraded to full article text / abstract + PDF. 
 
   python3 digest.py --daily   service loop: keeps every 5 min, today's feed once it's past 07:00
   python3 digest.py --once    build today's feed now (if missing) and process keeps
-  python3 digest.py --backfill-pdfs   PDF copies for Knowledge Base notes saved before pifiles (safe to rerun)
+  python3 digest.py --backfill-pdfs   PDF copies for Knowledge Base notes saved before pifiles;
+                                      also moves existing links to the top / current URL (safe to rerun)
   python3 digest.py --test    self-check
 """
 import base64, concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
@@ -464,7 +465,12 @@ def backfill_pdfs():
     for folder, kind in ((blogs, "blogs"), (papers, "papers")):
         for n in find("#pageUrl", folder, limit=5000) if folder else []:
             attrs = {a["name"]: a["value"] for a in n["attributes"]}
-            if folder not in n["parentNoteIds"] or "pdfUrl" in attrs:
+            if folder not in n["parentNoteIds"]:
+                continue
+            if "pdfUrl" in attrs:  # already has a PDF: just put the link at the top, on the current public URL
+                path = re.search(r"/((?:blogs|papers)/.+)$", attrs["pdfUrl"])
+                if path:
+                    saver.set_pdf_link(n["noteId"], f"{saver.FILES_PUBLIC_URL or saver.FILES_URL}/{path.group(1)}")
                 continue
             nid, url, title = n["noteId"], attrs["pageUrl"], re.sub(r"^\W+", "", n["title"])
             try:
