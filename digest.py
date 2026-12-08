@@ -252,7 +252,8 @@ def summarize(i, lora=None):
     except Exception as e:
         log(f"summary failed for {i['url']}: {e}")
         return ""
-    return re.sub(r"^\s*(\*\*)?summary(\*\*)?:?\s*", "", re.sub(r"\s+", " ", out), flags=re.I).strip()
+    out = re.sub(r"^\s*(\*\*)?summary(\*\*)?:?\s*", "", re.sub(r"\s+", " ", out), flags=re.I).strip()
+    return "" if out.upper().startswith("SKIP") else out  # summary adapter: the page wasn't the article
 
 
 ICON = {"postmortem": "bx bx-error-alt", "blog": "bx bx-globe", "paper": "bx bx-file"}
