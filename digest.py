@@ -156,6 +156,32 @@ def hf_papers(day, seen):
     return out
 
 
+# ---------- PDFs of kept blogs ----------
+GOTENBERG = os.environ.get("GOTENBERG_URL", "http://gotenberg:3000")
+
+
+def pdf_html(title, content):
+    """the cleaned article (saver.build's content) as a printable page"""
+    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title><style>"
+            "body{font:11pt/1.55 Georgia,serif;max-width:42em;margin:2em auto;color:#111}"
+            "img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:9pt}a{color:#124}"
+            f"</style></head><body><h1>{html.escape(title)}</h1>{content}</body></html>")
+
+
+def render_pdf(title, content):
+    """HTML -> PDF bytes via Gotenberg's Chromium route (multipart upload of index.html)"""
+    boundary = "pifiles" + os.urandom(8).hex()
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"index.html\"\r\n"
+            f"Content-Type: text/html\r\n\r\n").encode() + pdf_html(title, content).encode() + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(GOTENBERG + "/forms/chromium/convert/html", body,
+                                 {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        pdf = r.read()
+    if not pdf.startswith(b"%PDF"):
+        raise ValueError("gotenberg returned no PDF")
+    return pdf
+
+
 # ---------- Trilium ----------
 def find(search, ancestor=None, limit=50):
     q = {"search": search, "limit": limit, "includeArchivedNotes": "true"}  # the template is archived
@@ -310,8 +336,14 @@ def process_keeps():
             card = etapi("GET", f"/notes/{nid}/content").decode()  # keeps the summary
             etapi("PUT", f"/notes/{nid}/content", (card + f"<hr><p><em>Kept from Daily Feed on {dt.date.today()}</em></p>"
                                                     + b["content"]).encode(), "text/plain")
-            if b["pdf"]:
-                saver.attach_pdf(nid, b["pdf"], b["pdf_name"])
+            title = re.sub(r"^\W+", "", n["title"])  # drop the 📄/🔥 marker
+            if b["pdf"]:  # arXiv paper or a link to a PDF
+                saver.store_pdf(nid, b["pdf"], title, "papers", url)
+            else:
+                try:
+                    saver.store_pdf(nid, render_pdf(title, b["content"]), title, "blogs", url)
+                except Exception as e:  # the note itself is fine; only the PDF copy is missing
+                    label(nid, "keepError", f"pdf: {e}"[:200])
         except Exception as e:
             label(nid, "keepError", str(e)[:200])
         etapi("POST", "/branches", {"noteId": nid, "parentNoteId": target})
@@ -363,6 +395,8 @@ def test():
     h = item_html({"source": "<b>", "lede": "<script>", "url": "javascript:x", "github": "https://g.com/r"})
     assert "<script>" not in h and "<b>" not in h and "javascript" not in h and 'href="https://g.com/r"' in h, h
     assert lede("word " * 100, 20).endswith(" …")
+    page = pdf_html("A <b>post</b>", "<p>Body</p>")
+    assert "<h1>A &lt;b&gt;post&lt;/b&gt;</h1><p>Body</p>" in page and "<meta charset='utf-8'>" in page
     ask = hn_item({"objectID": "1", "title": "Ask HN: x", "story_text": "First.<p>Second &amp; more", "points": 9,
                    "created_at_i": 0})
     assert ask["url"].endswith("id=1") and ask["text"] == "First. Second & more", ask
