@@ -90,19 +90,18 @@ services:
       - ./websearch_mcp.py:/app/websearch_mcp.py:ro
       - ./state:/state                 # seen.json, a few KB written once a day
       - /etc/localtime:/etc/localtime:ro
-    networks: [default, homelab, pifiles]  # default: minicpm:8080 + gotenberg:3000; pifiles: files:8000
+    networks: [default, homelab, pifiles]  # default: minicpm:8080 + htmltopdf:8080; pifiles: files:8000
     logging:
       driver: json-file
       options: {max-size: "1m", max-file: "2"}
 
-  gotenberg:                         # blog -> PDF (headless Chromium) for kept Daily Feed items; digest only
-    image: gotenberg/gotenberg:8
-    container_name: gotenberg
+  htmltopdf:                         # HTML2PDF (pure Rust, no browser; + our WebP patch): kept blogs -> PDF
+    build: ./htmltopdf
+    image: htmltopdf
+    container_name: htmltopdf
     restart: unless-stopped
-    command: [gotenberg, --chromium-auto-start=false, --chromium-restart-after=5, --api-timeout=90s,
-              --libreoffice-disable-routes=true, --log-level=warn]
-    mem_limit: 512m                  # Chromium only runs while rendering (a few kept posts a day)
-    networks: [default]              # internet for article images; no host port
+    mem_limit: 256m                  # ~2 MB idle, tens of MB while rendering
+    networks: [default]              # digest embeds images itself, so no internet use; no host port
 
   stack-info:                        # stack.py: read-only homelab facts for the MCP "stack" tools
     image: ghcr.io/ggml-org/llama.cpp:server
