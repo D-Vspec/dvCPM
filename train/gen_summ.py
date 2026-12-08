@@ -147,8 +147,8 @@ def generate(max_calls):
         sys.exit("no DEEPSEEK_API_KEY in train/deepseek.env")
     with open(RAW, "a") as f:
         def one(a):
-            try:  # max_tokens covers the teacher's hidden reasoning too: at 200 most replies came back empty
-                s = teach(RULES.format(prompt=D.PROMPT), user_msg(a), temperature=0.5, max_tokens=1500).strip()
+            try:  # max_tokens covers the teacher's hidden reasoning too: at 200 most replies came back empty, at 1500 one in eight
+                s = teach(RULES.format(prompt=D.PROMPT), user_msg(a), temperature=0.5, max_tokens=4000).strip()
             except RuntimeError as e:
                 return str(e)
             with lock:
