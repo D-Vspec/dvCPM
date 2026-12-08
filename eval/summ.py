@@ -3,6 +3,7 @@
 then judged by the DeepSeek teacher against the article text.
 
   python3 eval/summ.py --label base --lora '[{"id":0,"scale":0},{"id":1,"scale":0}]' [--url http://127.0.0.1:8090]
+  python3 eval/summ.py --label base --rejudge     # score the saved summaries again
 
 Scores: summaries with no error (a claim the text doesn't support or contradicts), main point captured,
 numbers all found in the text, average words. Results: eval/results/summ-<label>.jsonl.
@@ -35,16 +36,23 @@ def summarize(url, lora, a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", required=True)
-    ap.add_argument("--lora", required=True, help='per-request adapter scales, e.g. [{"id":0,"scale":1}]')
+    ap.add_argument("--rejudge", action="store_true", help="re-judge the saved summaries of --label, no server needed")
+    ap.add_argument("--lora", default="[]", help='per-request adapter scales, e.g. [{"id":0,"scale":1}]')
     ap.add_argument("--url", default="http://127.0.0.1:8090")
     a = ap.parse_args()
     arts, lora = [json.loads(l) for l in open(EVAL)], json.loads(a.lora)
-    outs = [summarize(a.url, lora, x) for x in arts]  # one at a time: the server's slots
+    res = os.path.join(HERE, "results", f"summ-{a.label}.jsonl")
+    if a.rejudge:
+        saved = {r["url"]: r["summary"] for r in map(json.loads, open(res))}
+        outs = [saved[x["url"]] for x in arts]
+    else:
+        outs = [summarize(a.url, lora, x) for x in arts]  # one at a time: the server's slots
     teach = Teacher(len(arts) + 5)
 
     def judge(pair):
         art, s = pair
-        v = parse_json(teach(JUDGE, f"ARTICLE:\n{user_msg(art)}\n\nSUMMARY:\n{s}", temperature=0, json_mode=True))
+        v = parse_json(teach(JUDGE, f"ARTICLE:\n{user_msg(art)}\n\nSUMMARY:\n{s}", temperature=0, json_mode=True,
+                               max_tokens=4000))  # covers the judge's hidden reasoning; at 1500 a third came back empty
         v = {"errors": v, "main_point": False} if isinstance(v, list) else v  # judge sometimes sends just the list
         return v or {"errors": ["(judge reply unreadable)"], "main_point": False}
 
@@ -54,7 +62,7 @@ if __name__ == "__main__":
              "main_point": bool(v.get("main_point")), "numbers_ok": numbers_ok(s, x["title"], x["text"])}
             for x, s, v in zip(arts, outs, verdicts)]
     os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
-    with open(os.path.join(HERE, "results", f"summ-{a.label}.jsonl"), "w") as f:
+    with open(res, "w") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     pct = lambda rs, k: f"{100 * sum(k(r) for r in rs) / max(len(rs), 1):.0f}%"
