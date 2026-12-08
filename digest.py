@@ -258,12 +258,13 @@ def sweep_pdfs():
     """delete PDFs on pifiles whose Trilium note is gone (deleted by hand, or purged)"""
     if not (saver.FILES_URL and saver.FILES_TOKEN):
         return
-    try:
-        files = [f for d in PDF_DIRS for f in pifiles_list(d)]
-    except urllib.error.HTTPError as e:
-        if e.code != 404:  # 404: no PDFs stored yet
-            raise
-        return
+    files = []
+    for d in PDF_DIRS:
+        try:
+            files += pifiles_list(d)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:  # 404: nothing stored in that folder yet
+                raise
     linked = [a["value"] for n in find("#pdfUrl", limit=100000) for a in n["attributes"] if a["name"] == "pdfUrl"]
     gone = orphans(files, linked, saver.FILES_PUBLIC_URL or saver.FILES_URL)
     if files and not linked:
