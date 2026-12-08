@@ -23,7 +23,7 @@ MAX_BYTES = 50 * 2**20
 # pifiles (separate repo/stack): PDFs go there instead of into Trilium's database on the SD card
 FILES_URL = os.environ.get("FILES_URL", "")  # http://files:8000 on the internal "pifiles" network
 FILES_TOKEN = os.environ.get("FILES_TOKEN", "")
-FILES_PUBLIC_URL = os.environ.get("FILES_PUBLIC_URL", "")  # the link in notes: http://dvpi.local:8095 (LAN)
+FILES_PUBLIC_URL = os.environ.get("FILES_PUBLIC_URL", "")  # the link in notes: http://dvpi.local (pifiles on port 80, LAN)
 
 
 def etapi(method, path, body=None, ctype=None):
