@@ -14,7 +14,7 @@ Knowledge Base/Papers (papers), upgraded to full article text / abstract + PDF. 
   python3 digest.py --once    build today's feed now (if missing) and process keeps
   python3 digest.py --test    self-check
 """
-import concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.parse, urllib.request
+import base64, concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -157,28 +157,78 @@ def hf_papers(day, seen):
 
 
 # ---------- PDFs of kept blogs ----------
-GOTENBERG = os.environ.get("GOTENBERG_URL", "http://gotenberg:3000")
+# htmltopdf: HTML2PDF's pure-Rust server (no browser), built from htmltopdf/Dockerfile
+HTMLTOPDF = os.environ.get("HTMLTOPDF_URL", "http://htmltopdf:8080")
+
+
+# our own reader styling (the site's CSS needs a real browser): readable serif text, shaded code, ruled tables
+PDF_CSS = ("body{font-size:11pt;line-height:1.5;color:#111}h1{font-size:20pt;line-height:1.2}"
+           "h2{font-size:15pt;margin-top:18pt}h3{font-size:12.5pt}a{color:#1a4f8b}"
+           "img{max-width:100%;margin:8pt 0}figure{margin:10pt 0}figcaption{font-size:9pt;color:#555}"
+           "pre{white-space:pre-wrap;font-size:8.5pt;background:#f4f4f4;border:1px solid #ddd;padding:6pt}"
+           "code{font-size:9pt;background:#f4f4f4}blockquote{border-left:3px solid #ccc;margin-left:0;padding-left:10pt;color:#444}"
+           "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3pt 6pt;font-size:9.5pt}th{background:#f0f0f0}")
+IMG_MAX, IMGS_MAX, IMG_COUNT = 5 << 20, 20 << 20, 40  # per image, per post (renderer takes 32 MB of HTML), count
+IMG_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG": "image/png"}  # all HTML2PDF can draw
 
 
 def pdf_html(title, content):
-    """the cleaned article (saver.build's content) as a printable page"""
-    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title><style>"
-            "body{font:11pt/1.55 Georgia,serif;max-width:42em;margin:2em auto;color:#111}"
-            "img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:9pt}a{color:#124}"
-            f"</style></head><body><h1>{html.escape(title)}</h1>{content}</body></html>")
+    """the cleaned article (saver.build's pdf_content) as a printable page"""
+    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
+            f"<style>{PDF_CSS}</style></head><body><h1>{html.escape(title)}</h1>{content}</body></html>")
+
+
+def plain_format(url):
+    """drop query params that force WebP/AVIF (Cloudflare's f=webp, imgix's fm=avif, ...): they override Accept"""
+    u = urllib.parse.urlsplit(url)
+    params = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+    orig = next((v for k, v in params if k in ("href", "url") and re.match(r"https?://", v)), None)
+    if orig:  # image proxies (Astro /_image?href=, Next.js /_next/image?url=) re-encode to WebP: take the original
+        return orig
+    q = [(k, v) for k, v in params if v.lower() not in ("webp", "avif")]
+    return urllib.parse.urlunsplit(u._replace(query=urllib.parse.urlencode(q)))
+
+
+def fetch_image(url):
+    """-> data: URI of a JPEG/PNG, or "" (other formats, too big, unreachable). Asks the site for JPEG/PNG,
+    which image CDNs (Cloudflare, Fastly, WordPress) honour instead of sending WebP/AVIF."""
+    try:
+        req = urllib.request.Request(plain_format(url), headers={"User-Agent": w.UA, "Accept": "image/jpeg,image/png;q=0.9"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read(IMG_MAX + 1)
+    except Exception:
+        return ""
+    mime = next((m for magic, m in IMG_TYPES.items() if data.startswith(magic)), None)
+    if not mime or len(data) > IMG_MAX:
+        return ""
+    return f"data:{mime};base64," + base64.b64encode(data).decode()
+
+
+def inline_images(content):
+    """<img src="https://..."> -> embedded data: URIs, so the renderer needs no internet; unusable images dropped"""
+    urls = list(dict.fromkeys(html.unescape(u) for u in re.findall(r'<img src="([^"]+)">', content)))[:IMG_COUNT]
+    with cf.ThreadPoolExecutor(6) as ex:
+        got = dict(zip(urls, ex.map(fetch_image, urls)))
+    total = 0
+
+    def sub(m):
+        nonlocal total
+        uri = got.get(html.unescape(m.group(1)), "")
+        total += len(uri)
+        return f'<img src="{uri}">' if uri and total <= IMGS_MAX * 4 // 3 else ""
+
+    return re.sub(r'<img src="([^"]+)">', sub, content)
 
 
 def render_pdf(title, content):
-    """HTML -> PDF bytes via Gotenberg's Chromium route (multipart upload of index.html)"""
-    boundary = "pifiles" + os.urandom(8).hex()
-    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"index.html\"\r\n"
-            f"Content-Type: text/html\r\n\r\n").encode() + pdf_html(title, content).encode() + f"\r\n--{boundary}--\r\n".encode()
-    req = urllib.request.Request(GOTENBERG + "/forms/chromium/convert/html", body,
-                                 {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    """HTML -> PDF bytes; DejaVu Serif embedded, so non-Latin text survives and stays selectable"""
+    req = urllib.request.Request(HTMLTOPDF + "/render?font=DejaVu%20Serif&margin=54",
+                                 pdf_html(title, inline_images(content)).encode(),
+                                 {"Content-Type": "text/html; charset=utf-8"})
     with urllib.request.urlopen(req, timeout=120) as r:
         pdf = r.read()
     if not pdf.startswith(b"%PDF"):
-        raise ValueError("gotenberg returned no PDF")
+        raise ValueError("htmltopdf returned no PDF")
     return pdf
 
 
@@ -341,7 +391,7 @@ def process_keeps():
                 saver.store_pdf(nid, b["pdf"], title, "papers", url)
             else:
                 try:
-                    saver.store_pdf(nid, render_pdf(title, b["content"]), title, "blogs", url)
+                    saver.store_pdf(nid, render_pdf(title, b["pdf_content"]), title, "blogs", url)
                 except Exception as e:  # the note itself is fine; only the PDF copy is missing
                     label(nid, "keepError", f"pdf: {e}"[:200])
         except Exception as e:
@@ -395,6 +445,15 @@ def test():
     h = item_html({"source": "<b>", "lede": "<script>", "url": "javascript:x", "github": "https://g.com/r"})
     assert "<script>" not in h and "<b>" not in h and "javascript" not in h and 'href="https://g.com/r"' in h, h
     assert lede("word " * 100, 20).endswith(" …")
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+    global fetch_image
+    real, fetch_image = fetch_image, lambda u: "data:image/png;base64,AAAA" if u.endswith(".png") else ""
+    out = inline_images('<p>a</p><img src="https://e/x.png"><img src="https://e/y.webp"><img src="https://e/x.png">')
+    assert out == '<p>a</p><img src="data:image/png;base64,AAAA"><img src="data:image/png;base64,AAAA">', out
+    fetch_image = real
+    assert plain_format("https://e/a.png?w=715&f=webp&fit=cover") == "https://e/a.png?w=715&fit=cover"
+    assert plain_format("https://e/_image?href=https%3A%2F%2Fe%2Fm%2Fx.png&w=715&f=webp") == "https://e/m/x.png"
+    assert next(m for k, m in IMG_TYPES.items() if png.startswith(k)) == "image/png"
     page = pdf_html("A <b>post</b>", "<p>Body</p>")
     assert "<h1>A &lt;b&gt;post&lt;/b&gt;</h1><p>Body</p>" in page and "<meta charset='utf-8'>" in page
     ask = hn_item({"objectID": "1", "title": "Ask HN: x", "story_text": "First.<p>Second &amp; more", "points": 9,
