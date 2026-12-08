@@ -109,14 +109,20 @@ def hn_stories(now):
                                 "numericFilters": f"points>{HN_POINTS},created_at_i>{since}"})
     out = []
     for h in sorted(json.loads(saver.fetch("https://hn.algolia.com/api/v1/search?" + q)[0])["hits"], key=lambda h: -h["points"]):
-        thread = f"https://news.ycombinator.com/item?id={h['objectID']}"
-        url = h.get("url") or thread
-        if HN_SKIP.search(urllib.parse.urlparse(url).hostname or ""):
-            continue
-        out.append({"source": "Hacker News", "title": h["title"], "url": url,
-                    "date": dt.datetime.fromtimestamp(h["created_at_i"], dt.timezone.utc),
-                    "lede": f"{h['points']} points, {h.get('num_comments') or 0} comments", "thread": thread})
+        item = hn_item(h)
+        if not HN_SKIP.search(urllib.parse.urlparse(item["url"]).hostname or ""):
+            out.append(item)
     return out
+
+
+def hn_item(h):
+    """Algolia hit -> feed item. Text posts (Ask HN etc.) carry their body as "text", so the summary never reads
+    the thread page, where the 1B model mixed commenters' words into the post."""
+    thread = f"https://news.ycombinator.com/item?id={h['objectID']}"
+    post = lede(re.sub(r"(?i)<p>", " ", h.get("story_text") or ""), 4000)
+    return {"source": "Hacker News", "title": h["title"], "url": h.get("url") or thread,
+            "date": dt.datetime.fromtimestamp(h["created_at_i"], dt.timezone.utc), "thread": thread,
+            "lede": f"{h['points']} points, {h.get('num_comments') or 0} comments", "text": "" if h.get("url") else post}
 
 
 def hf_papers(day, seen):
@@ -329,6 +335,11 @@ def test():
     h = item_html({"source": "<b>", "lede": "<script>", "url": "javascript:x", "github": "https://g.com/r"})
     assert "<script>" not in h and "<b>" not in h and "javascript" not in h and 'href="https://g.com/r"' in h, h
     assert lede("word " * 100, 20).endswith(" …")
+    ask = hn_item({"objectID": "1", "title": "Ask HN: x", "story_text": "First.<p>Second &amp; more", "points": 9,
+                   "created_at_i": 0})
+    assert ask["url"].endswith("id=1") and ask["text"] == "First. Second & more", ask
+    assert hn_item({"objectID": "2", "title": "t", "url": "https://ex.com", "story_text": "", "points": 9,
+                    "created_at_i": 0})["text"] == ""  # link posts: summarize the linked page
     print("ok")
 
 
