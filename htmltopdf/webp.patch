@@ -1,0 +1,66 @@
+diff --git a/crates/htmltopdf/Cargo.toml b/crates/htmltopdf/Cargo.toml
+index d9a7b2a..aa5d295 100644
+--- a/crates/htmltopdf/Cargo.toml
++++ b/crates/htmltopdf/Cargo.toml
+@@ -18,6 +18,7 @@ js = ["dep:boa_engine", "dep:boa_gc"]
+ remote-images = ["dep:ureq"]
+ 
+ [dependencies]
++image-webp = "0.2"
+ cssparser = "0.37.0"
+ flate2 = "1"
+ fontdb = "0.23.0"
+diff --git a/crates/htmltopdf/src/image.rs b/crates/htmltopdf/src/image.rs
+index fd29741..ac1a424 100644
+--- a/crates/htmltopdf/src/image.rs
++++ b/crates/htmltopdf/src/image.rs
+@@ -301,11 +301,49 @@ fn decode(bytes: &[u8]) -> Option<DecodedImage> {
+         decode_jpeg(bytes)
+     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+         decode_png(bytes)
++    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
++        decode_webp(bytes)
+     } else {
+         None
+     }
+ }
+ 
++// --- WebP (patch: PiMiniCPM htmltopdf/webp.patch) --------------------------
++
++/// Decode a WebP (lossy or lossless; first frame if animated) to RGB samples
++/// plus an optional alpha soft mask, embedded like a decoded PNG.
++fn decode_webp(bytes: &[u8]) -> Option<DecodedImage> {
++    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
++    let (width, height) = decoder.dimensions();
++    let has_alpha = decoder.has_alpha();
++    let size = decoder.output_buffer_size()?;
++    if size > MAX_PNG_DECODED_BYTES {
++        return None;
++    }
++    let mut buf = vec![0u8; size];
++    decoder.read_image(&mut buf).ok()?;
++    let (data, smask) = if has_alpha {
++        let mut rgb = Vec::with_capacity(size / 4 * 3);
++        let mut alpha = Vec::with_capacity(size / 4);
++        for px in buf.chunks_exact(4) {
++            rgb.extend_from_slice(&px[..3]);
++            alpha.push(px[3]);
++        }
++        (rgb, Some(alpha))
++    } else {
++        (buf, None)
++    };
++    Some(DecodedImage {
++        width,
++        height,
++        color_space: ColorSpace::DeviceRgb,
++        bits_per_component: 8,
++        filter: ImageFilter::Flate,
++        data,
++        smask,
++    })
++}
++
+ // --- JPEG -----------------------------------------------------------------
+ 
+ /// Read a JPEG's dimensions and component count from its start-of-frame marker,
