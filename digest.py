@@ -169,7 +169,7 @@ PDF_CSS = ("body{font-size:11pt;line-height:1.5;color:#111}h1{font-size:20pt;lin
            "code{font-size:9pt;background:#f4f4f4}blockquote{border-left:3px solid #ccc;margin-left:0;padding-left:10pt;color:#444}"
            "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:3pt 6pt;font-size:9.5pt}th{background:#f0f0f0}")
 IMG_MAX, IMGS_MAX, IMG_COUNT = 5 << 20, 20 << 20, 40  # per image, per post (renderer takes 32 MB of HTML), count
-IMG_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG": "image/png"}  # all HTML2PDF can draw
+IMG_TYPES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG": "image/png", b"RIFF": "image/webp"}  # webp: our patch
 
 
 def pdf_html(title, content):
@@ -193,12 +193,14 @@ def fetch_image(url):
     """-> data: URI of a JPEG/PNG, or "" (other formats, too big, unreachable). Asks the site for JPEG/PNG,
     which image CDNs (Cloudflare, Fastly, WordPress) honour instead of sending WebP/AVIF."""
     try:
-        req = urllib.request.Request(plain_format(url), headers={"User-Agent": w.UA, "Accept": "image/jpeg,image/png;q=0.9"})
+        req = urllib.request.Request(plain_format(url), headers={"User-Agent": w.UA, "Accept": "image/jpeg,image/png,image/webp;q=0.8"})
         with urllib.request.urlopen(req, timeout=30) as r:
             data = r.read(IMG_MAX + 1)
     except Exception:
         return ""
     mime = next((m for magic, m in IMG_TYPES.items() if data.startswith(magic)), None)
+    if mime == "image/webp" and data[8:12] != b"WEBP":  # RIFF is also WAV/AVI
+        mime = None
     if not mime or len(data) > IMG_MAX:
         return ""
     return f"data:{mime};base64," + base64.b64encode(data).decode()
