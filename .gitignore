@@ -9,3 +9,4 @@ train/out/
 *.gguf
 eval/results/
 train/.venv/
+files.env

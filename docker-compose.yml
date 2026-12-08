@@ -66,13 +66,13 @@ services:
     image: ghcr.io/ggml-org/llama.cpp:server
     container_name: trilium-saver
     restart: unless-stopped
-    env_file: trilium.env            # TRILIUM_TOKEN=..., optional TRILIUM_PARENT=<noteId>
+    env_file: [trilium.env, files.env]  # TRILIUM_TOKEN=..., optional TRILIUM_PARENT; files.env: pifiles upload
     entrypoint: ["python3", "/app/saver.py"]
     healthcheck: {disable: true}     # the image's check probes llama-server
     volumes:
       - ./saver.py:/app/saver.py:ro
       - ./websearch_mcp.py:/app/websearch_mcp.py:ro
-    networks: [default, homelab]     # homelab: reaches trilium:8080; no host port published
+    networks: [default, homelab, pifiles]  # homelab: trilium:8080; pifiles: files:8000 (PDFs); no host port
     logging:
       driver: json-file
       options: {max-size: "1m", max-file: "2"}
@@ -81,7 +81,7 @@ services:
     image: ghcr.io/ggml-org/llama.cpp:server
     container_name: digest
     restart: unless-stopped
-    env_file: [trilium.env, .env]    # .env: LLAMA_API_KEY for MiniCPM summaries
+    env_file: [trilium.env, .env, files.env]  # .env: LLAMA_API_KEY for MiniCPM summaries; files.env: pifiles
     entrypoint: ["python3", "/app/digest.py", "--daily"]
     healthcheck: {disable: true}
     volumes:
@@ -90,10 +90,19 @@ services:
       - ./websearch_mcp.py:/app/websearch_mcp.py:ro
       - ./state:/state                 # seen.json, a few KB written once a day
       - /etc/localtime:/etc/localtime:ro
-    networks: [default, homelab]     # default: reaches minicpm:8080
+    networks: [default, homelab, pifiles]  # default: minicpm:8080 + gotenberg:3000; pifiles: files:8000
     logging:
       driver: json-file
       options: {max-size: "1m", max-file: "2"}
+
+  gotenberg:                         # blog -> PDF (headless Chromium) for kept Daily Feed items; digest only
+    image: gotenberg/gotenberg:8
+    container_name: gotenberg
+    restart: unless-stopped
+    command: [gotenberg, --chromium-auto-start=false, --chromium-restart-after=5, --api-timeout=90s,
+              --libreoffice-disable-routes=true, --log-level=warn]
+    mem_limit: 512m                  # Chromium only runs while rendering (a few kept posts a day)
+    networks: [default]              # internet for article images; no host port
 
   stack-info:                        # stack.py: read-only homelab facts for the MCP "stack" tools
     image: ghcr.io/ggml-org/llama.cpp:server
@@ -133,5 +142,8 @@ networks:
   homelab:
     external: true
     name: homelab-stack_default
+  pifiles:                           # internal network of the separate pifiles stack (bring that up first)
+    external: true
+    name: pifiles
   dockerapi:
     internal: true                   # only stack-info can reach the proxy
