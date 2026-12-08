@@ -213,7 +213,7 @@ def summarize(i):
         return ""
     body = {"messages": [{"role": "system", "content": PROMPT},
                          {"role": "user", "content": f"Title: {i['title']}\n\n{text}"}],
-            "max_tokens": 150, "temperature": 0.3}
+            "max_tokens": 150, "temperature": 0}  # 0: same article, same summary (0.3 flipped facts run to run)
     req = urllib.request.Request(LLM, json.dumps(body).encode(), {
         "Content-Type": "application/json", "Authorization": "Bearer " + os.environ.get("LLAMA_API_KEY", "")})
     try:
