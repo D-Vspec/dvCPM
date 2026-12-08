@@ -48,8 +48,18 @@ def fetch(url):
 KEEP = r"p|h[1-6]|ul|ol|li|blockquote|pre|code|em|strong|b|i|br|a|table|tr|td|th"
 
 
-def clean_html(page, base):
-    """Main content as HTML with only KEEP tags and no attributes except http(s) link targets (no scripts/XSS)."""
+def img_src(attrs, base):
+    """the real image URL of an <img>: lazy-load attributes first, then src, then the first srcset entry"""
+    for attr in ("data-src", "data-lazy-src", "data-original", "src", "srcset"):
+        m = re.search(attr + r"""\s*=\s*["']([^"'<>]+)""", attrs)
+        if m and not m.group(1).startswith("data:"):
+            return urllib.parse.urljoin(base, html.unescape(m.group(1)).split(",")[0].split()[0])
+    return ""
+
+
+def clean_html(page, base, images=False):
+    """Main content as HTML with only KEEP tags and no attributes except http(s) link targets (no scripts/XSS).
+    images=True (PDF copies) also keeps <img src> (http(s) only), <figure> and <figcaption>."""
     # the <article>/<main> with the most text: pages like the HF blog have many small <article> cards
     text_len = lambda h: len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip())
     blocks = re.findall(r"(?is)<article\b.*?</article>|<main\b.*?</main>", page)
@@ -61,7 +71,10 @@ def clean_html(page, base):
 
     def tag(m):
         close, name, attrs = m.group(1), m.group(2).lower(), m.group(3)
-        if not re.fullmatch(KEEP, name):
+        if images and name == "img":
+            src = img_src(attrs, base)
+            return f'<img src="{html.escape(src)}">' if re.match(r"https?://", src) else ""
+        if not re.fullmatch(KEEP + ("|figure|figcaption" if images else ""), name):
             return ""
         if name == "a" and not close:
             h = re.search(r"""href\s*=\s*["']([^"'<>]+)""", attrs)
@@ -88,7 +101,7 @@ def canonical(link):
 def build(link):
     """Fetch a link -> {url, title, content (HTML), icon, pdf (bytes|None), pdf_name}. Shared with digest.py's Keep."""
     kind, arg, url = canonical(link)
-    pdf, pdf_name = None, ""
+    pdf, pdf_name, pdf_content = None, "", ""
     if kind == "arxiv":
         m = w.arxiv_meta(arg)
         if not m:
@@ -108,10 +121,12 @@ def build(link):
             page = data.decode("utf-8", "replace")
             t = re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
             title, icon = (w.strip_tags(t.group(1)) if t else "") or url, "bx bx-globe"
-            content = f'<p>Source: <a href="{html.escape(url)}">{html.escape(url)}</a></p>' + clean_html(page, url)
+            source = f'<p>Source: <a href="{html.escape(url)}">{html.escape(url)}</a></p>'
+            content, pdf_content = source + clean_html(page, url), source + clean_html(page, url, images=True)
     if pdf and not pdf.startswith(b"%PDF"):
         raise ValueError(f"{pdf_name} is not a PDF")
-    return {"url": url, "title": title[:200], "content": content, "icon": icon, "pdf": pdf, "pdf_name": pdf_name}
+    return {"url": url, "title": title[:200], "content": content, "icon": icon, "pdf": pdf, "pdf_name": pdf_name,
+            "pdf_content": pdf_content or content}  # pdf_content: content plus images, for rendered PDF copies
 
 
 def attach_pdf(note_id, pdf, name):
@@ -205,6 +220,11 @@ def test():
     card = "<article><p>Image-Text-to-Text • 28B</p></article>"
     post = "<main><h1>Real post</h1><p>" + "words " * 300 + "</p></main>"
     assert clean_html(f"<body>{card}{post}</body>", "https://ex.com/").startswith("<h1>Real post</h1>")
+    imgs = clean_html('<body><p>x</p><img src="data:x" data-src="/a.png"><figure><img srcset="b.jpg 1x, c.jpg 2x">'
+                      '<figcaption>Cap</figcaption></figure><img src="javascript:x"></body>', "https://ex.com/p/", images=True)
+    assert imgs == ('<p>x</p><img src="https://ex.com/a.png"><figure><img src="https://ex.com/p/b.jpg">'
+                    '<figcaption>Cap</figcaption></figure>'), imgs
+    assert "<img" not in clean_html('<body><img src="/a.png"></body>', "https://ex.com/")  # notes: no images
     s = slug("📄 Hacker News: Exit Signs — a Deep Dive!", "https://ex.com/a")
     assert re.fullmatch(r"hacker-news-exit-signs-a-deep-dive-[0-9a-f]{6}", s), s
     assert slug("x" * 200, "u").startswith("x" * 80 + "-") and slug("???", "u").startswith("file-")
