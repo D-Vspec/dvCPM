@@ -8,7 +8,8 @@ Articles are public pages from the digest's own sources (HF Daily Papers abstrac
 the digest feeds), turned into model input by digest.py's own code (hn_item, article_text), so training sees
 exactly what the Pi sees. Only public article text goes to the teacher. Filter: every number in a summary must
 appear in the article; first/second person, preambles and over-long summaries are dropped.
-Resumable: both steps skip what's already on disk.
+Resumable: both steps skip what's already on disk; kill it any time and rerun the same command to continue
+(e.g. python3 train/gen_summ.py --style long --max-calls 2300 in the next off-peak window).
 """
 import argparse, datetime as dt, hashlib, json, os, random, re, sys, threading, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -143,13 +144,27 @@ def split(arts):
     return [a for a in arts if a["url"] not in ev_urls], ev
 
 
+def load_raw():
+    """id -> summary for finished articles. Resuming after a kill: a half-written last line is ignored, and empty
+    replies (reasoning ran out of tokens) aren't kept, so both get asked again."""
+    raw = {}
+    for line in open(RAW) if os.path.exists(RAW) else []:
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if r["out"]:
+            raw[r["id"]] = r["out"]
+    return raw
+
+
 def generate(max_calls):
     arts = [json.loads(l) for l in open(ARTICLES)]
     train, ev = split(arts)
     with open(EVAL, "w") as f:
         for a in ev:
             f.write(json.dumps(a, ensure_ascii=False) + "\n")
-    raw = {r["id"]: r["out"] for r in map(json.loads, open(RAW))} if os.path.exists(RAW) else {}
+    raw = load_raw()
     todo = [a for a in train if f"summ:{sid(a['url'])}" not in raw]
     print(f"{len(arts)} articles: {len(ev)} eval, {len(train)} train, {len(todo)} to summarize")
     teach, lock = Teacher(max_calls), threading.Lock()
@@ -200,6 +215,12 @@ def test():
     assert not good("Summary: X 2.0 cuts latency by 40% across 12 regions and more.", a)
     arts = [{"kind": k, "url": f"https://e/{k}{n}"} for k in ("paper", "hn-link", "hn-text", "feed") for n in range(30)]
     tr, ev = split(arts)
+    global RAW
+    RAW, keep = os.path.join(DATA, "_test_raw.jsonl"), RAW
+    open(RAW, "w").write('{"id": "a", "out": "x"}\n{"id": "b", "out": ""}\n{"id": "c", "ou')
+    assert load_raw() == {"a": "x"}, load_raw()
+    os.remove(RAW)
+    RAW = keep
     assert len(ev) == N_EVAL and not {a["url"] for a in tr} & {a["url"] for a in ev}
     print("ok")
 
