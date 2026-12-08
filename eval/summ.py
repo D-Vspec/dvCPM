@@ -45,6 +45,7 @@ if __name__ == "__main__":
     def judge(pair):
         art, s = pair
         v = parse_json(teach(JUDGE, f"ARTICLE:\n{user_msg(art)}\n\nSUMMARY:\n{s}", temperature=0, json_mode=True))
+        v = {"errors": v, "main_point": False} if isinstance(v, list) else v  # judge sometimes sends just the list
         return v or {"errors": ["(judge reply unreadable)"], "main_point": False}
 
     with ThreadPoolExecutor(8) as ex:
