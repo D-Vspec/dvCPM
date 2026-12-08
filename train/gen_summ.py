@@ -20,7 +20,8 @@ import saver  # noqa: E402
 from gen import Teacher, numbers_ok  # noqa: E402
 
 DATA = os.path.join(HERE, "data")
-ARTICLES, EXAMPLES, EVAL = (os.path.join(DATA, f) for f in ("summ_articles.jsonl", "summ_examples.jsonl", "summ_eval.jsonl"))
+ARTICLES, EXAMPLES, EVAL, RAW = (os.path.join(DATA, f) for f in
+                                 ("summ_articles.jsonl", "summ_examples.jsonl", "summ_eval.jsonl", "summ_raw.jsonl"))
 N_PAPERS, N_HN_DAYS, N_EVAL = 600, 45, 40
 
 RULES = """You write the summary a small on-device model will learn to imitate. Follow the format exactly.
@@ -138,34 +139,46 @@ def generate(max_calls):
     with open(EVAL, "w") as f:
         for a in ev:
             f.write(json.dumps(a, ensure_ascii=False) + "\n")
-    done = {json.loads(l)["id"] for l in open(EXAMPLES)} if os.path.exists(EXAMPLES) else set()
-    todo = [a for a in train if f"summ:{sid(a['url'])}" not in done]
+    raw = {r["id"]: r["out"] for r in map(json.loads, open(RAW))} if os.path.exists(RAW) else {}
+    todo = [a for a in train if f"summ:{sid(a['url'])}" not in raw]
     print(f"{len(arts)} articles: {len(ev)} eval, {len(train)} train, {len(todo)} to summarize")
-    teach, lock, stats = Teacher(max_calls), threading.Lock(), {"ok": 0, "skip": 0, "filtered": 0}
+    teach, lock = Teacher(max_calls), threading.Lock()
     if not teach.key:
         sys.exit("no DEEPSEEK_API_KEY in train/deepseek.env")
-    f = open(EXAMPLES, "a")
+    with open(RAW, "a") as f:
+        def one(a):
+            try:  # max_tokens covers the teacher's hidden reasoning too: at 200 most replies came back empty
+                s = teach(RULES.format(prompt=D.PROMPT), user_msg(a), temperature=0.5, max_tokens=1500).strip()
+            except RuntimeError as e:
+                return str(e)
+            with lock:
+                raw[f"summ:{sid(a['url'])}"] = s
+                f.write(json.dumps({"id": f"summ:{sid(a['url'])}", "out": s}, ensure_ascii=False) + "\n")
+                f.flush()
+                if len(raw) % 100 == 0:
+                    print(len(raw), teach.status(), flush=True)
 
-    def one(a):
-        try:
-            s = teach(RULES.format(prompt=D.PROMPT), user_msg(a), temperature=0.5, max_tokens=200).strip()
-        except RuntimeError as e:
-            return str(e)
-        key = "skip" if s.upper().startswith("SKIP") else "ok" if good(s, a) else "filtered"
-        with lock:
+        with ThreadPoolExecutor(8) as ex:
+            list(ex.map(one, todo))
+    print("teacher:", teach.status())
+    refilter(train, raw)
+
+
+def refilter(train, raw):
+    """raw teacher outputs -> summ_examples.jsonl (rewritten each run, so filter changes cost nothing)"""
+    stats = {"ok": 0, "skip": 0, "empty": 0, "filtered": 0}
+    with open(EXAMPLES, "w") as f:
+        for a in train:
+            s = raw.get(f"summ:{sid(a['url'])}")
+            if s is None:
+                continue
+            key = "empty" if not s else "skip" if s.upper().startswith("SKIP") else "ok" if good(s, a) else "filtered"
             stats[key] += 1
             if key == "ok":
                 f.write(json.dumps({"id": f"summ:{sid(a['url'])}", "kind": a["kind"], "tools": False, "messages": [
                     {"role": "system", "content": D.PROMPT}, {"role": "user", "content": user_msg(a)},
                     {"role": "assistant", "content": s}]}, ensure_ascii=False) + "\n")
-                f.flush()
-            if sum(stats.values()) % 100 == 0:
-                print(stats, teach.status(), flush=True)
-
-    with ThreadPoolExecutor(8) as ex:
-        list(ex.map(one, todo))
-    f.close()
-    print("done:", stats, teach.status())
+    print("examples:", stats)
 
 
 def test():
