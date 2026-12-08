@@ -29,7 +29,9 @@ RULES = """You write the summary a small on-device model will learn to imitate. 
 Task (the same prompt the small model gets): "{prompt}"
 
 Rules:
-- 2-3 plain sentences, at most 70 words. No preamble ("Summary:", "This article"), no lists, no markdown.
+- 2 plain sentences, at most 45 words: what it is about, then the single most important result or takeaway.
+  At most two numbers. A small model learns from this: fewer facts means fewer facts it can mix up.
+- No preamble ("Summary:", "This article"), no lists, no markdown.
 - Use only facts stated in the text. Never add background, opinions or details from your own knowledge.
 - Numbers, names and versions copied exactly as written. Leave a number out rather than round or combine it.
 - Say who did what: the authors' method vs. the baselines they beat; a vendor's feature vs. what regulators asked.
@@ -119,7 +121,7 @@ def user_msg(a):
 
 def good(s, a):
     s = s.strip()
-    return (60 <= len(s) <= 600 and len(re.findall(r"[.!?](\s|$)", s)) <= 4 and not BAD.search(s)
+    return (60 <= len(s) and len(s.split()) <= 55 and len(re.findall(r"[.!?](\s|$)", s)) <= 3 and not BAD.search(s)
             and numbers_ok(s, a["title"], a["text"]))
 
 
@@ -174,16 +176,17 @@ def refilter(train, raw):
                 continue
             key = "empty" if not s else "skip" if s.upper().startswith("SKIP") else "ok" if good(s, a) else "filtered"
             stats[key] += 1
-            if key == "ok":
+            if key in ("ok", "skip"):  # skip: the model learns to answer SKIP on non-articles, not invent
                 f.write(json.dumps({"id": f"summ:{sid(a['url'])}", "kind": a["kind"], "tools": False, "messages": [
                     {"role": "system", "content": D.PROMPT}, {"role": "user", "content": user_msg(a)},
-                    {"role": "assistant", "content": s}]}, ensure_ascii=False) + "\n")
+                    {"role": "assistant", "content": "SKIP" if key == "skip" else s}]}, ensure_ascii=False) + "\n")
     print("examples:", stats)
 
 
 def test():
     a = {"title": "X 2.0", "text": "X 2.0 cuts latency by 40% across 12 regions."}
     assert good("X 2.0 cuts latency by 40% across 12 regions, the team says. It ships today.", a)
+    assert not good("X 2.0 cuts latency. " + "It is fast. " * 30, a)  # too long
     assert not good("X 2.0 cuts latency by 45% across 12 regions, the team says.", a)  # number not in text
     assert not good("I think X 2.0 cuts latency by 40% across 12 regions and it is great.", a)
     assert not good("Summary: X 2.0 cuts latency by 40% across 12 regions and more.", a)
