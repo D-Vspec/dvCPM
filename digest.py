@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Daily Feed for Trilium: Hacker News, Lobsters, SRE Weekly, Cloudflare, Hugging Face Daily Papers. Stdlib only.
+"""Daily Feed for Trilium: Hacker News, Lobsters, SRE Weekly, company blogs (Cloudflare, Meta, NVIDIA, Google Research,
+Discord), Hugging Face Daily Papers. Stdlib only.
 
 Trilium layout (found by label, created if missing):
   Daily Feed (#dailyFeedRoot)
@@ -25,8 +26,15 @@ FEEDS = {
     "Lobsters": "https://lobste.rs/t/devops,distributed,scaling,databases,networking.rss",
     "SRE Weekly": "https://sreweekly.com/feed/",  # hand-picked incident writeups, weekly
     "Cloudflare": "https://blog.cloudflare.com/rss/",  # always: best public outage writeups
+    "Meta Engineering": "https://engineering.fb.com/feed/",
+    "NVIDIA": "https://developer.nvidia.com/blog/feed",
+    "Google Research": "https://research.google/blog/rss/",  # Google Developers' feed has no dates, so it's left out
+    "Discord": "https://discord.com/blog/rss.xml",
 }
-CAP = {"Lobsters": 8, "SRE Weekly": 1, "Cloudflare": 3, "Hacker News": 12}  # non-postmortem posts per source per day
+CAP = {"Lobsters": 8, "SRE Weekly": 1, "Cloudflare": 3, "Hacker News": 12, "Meta Engineering": 2, "NVIDIA": 2,
+       "Google Research": 2, "Discord": 1}  # non-postmortem posts per source per day
+# company blogs post every few days, so the 3-day window missed most of them; seen.json stops repeats
+SLOW, SLOW_DAYS = {"Cloudflare", "Meta Engineering", "NVIDIA", "Google Research", "Discord"}, 10
 HN_POINTS = 150
 # ponytail: domain blocklist for HN news/social noise; swap for a MiniCPM relevance check if it still lets junk in
 HN_SKIP = re.compile(r"(^|\.)(twitter|x|nytimes|wsj|bloomberg|reuters|theguardian|bbc|cnn|washingtonpost|newrepublic|apnews|"
@@ -90,7 +98,8 @@ def fetch_posts():
 
 def pick_posts(posts, seen, now):
     """Unseen posts from the last WINDOW_DAYS: postmortems first, then at most CAP[source] per source."""
-    fresh = sorted((p for p in posts if p["url"] not in seen and p["date"] and now - p["date"] < dt.timedelta(WINDOW_DAYS)),
+    window = lambda p: dt.timedelta(SLOW_DAYS if p["source"] in SLOW else WINDOW_DAYS)
+    fresh = sorted((p for p in posts if p["url"] not in seen and p["date"] and now - p["date"] < window(p)),
                    key=lambda p: p["date"], reverse=True)
     for p in fresh:
         p["kind"] = "postmortem" if p["source"] == "SRE Weekly" or POSTMORTEM.search(p["title"] + " " + p["lede"]) else "blog"
@@ -345,6 +354,8 @@ def test():
     blogs = [dict(a[0], url=f"https://ex.com/{k}") for k in range(5)]
     picked = pick_posts(blogs + r + [dict(a[0], url="https://ex.com/old", date=now - dt.timedelta(9))], {"https://ex.com/0"}, now)
     assert picked[0]["kind"] == "postmortem" and len(picked) == 1 + 3, [p["url"] for p in picked]  # default cap 3
+    meta = dict(a[0], source="Meta Engineering", url="https://ex.com/meta", date=now - dt.timedelta(6))
+    assert pick_posts([meta], set(), now) == [meta] and not pick_posts([dict(meta, source="Lobsters")], set(), now)
     assert HN_SKIP.search("x.com") and HN_SKIP.search("www.nytimes.com") and not HN_SKIP.search("dropbox.com") \
         and not HN_SKIP.search("ft.dev")
     assert "<i>" not in item_html({"source": "s", "lede": "", "url": "", "summary": "<i>x"})
