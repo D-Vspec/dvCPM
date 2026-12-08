@@ -133,6 +133,19 @@ merging into one GGUF later). `~/work/models/minicpm-stack-lora.gguf` is a symli
 `ln -sfn adapters/minicpm-stack-lora-vN.gguf ~/work/models/minicpm-stack-lora.gguf && docker compose restart minicpm`.
 The adapter costs ~10% generation and ~25% prompt speed on the Pi; merge it into the model once a version is final.
 
+**Summary adapter** (`minicpm-summary-lora.gguf` → `adapters/minicpm-summary-lora-v2.gguf`) is for the Daily Feed summaries only. It's trained by `train/gen_summ.py` (real articles from the digest's sources, short 2-sentence teacher summaries, plus SKIP on non-article pages). llama-server loads it at scale 0 (`--lora-scaled …:0`), so chat never uses it. `digest.py` looks it up in `/lora-adapters` and sends `lora: [tools 0, summary 1]` with each summary request.
+
+`eval/summ.py` scores the 40 held-out articles, with the teacher judging every claim against the article:
+
+| | error-free | main point |
+|---|---|---|
+| base | 18% | 70% |
+| tools adapter v2 | 28% | 68% |
+| summary v1 (dense 65-word targets) | 18% | 80% |
+| **summary v2** (2 sentences, ≤45 words) | **52%** | 75% |
+
+Most remaining errors are one misattribution per summary (who did what, a number attached to the wrong thing, a dropped condition), mostly on Hacker News link posts.
+
 ## Eval (`eval/`)
 
 `eval/cases.py` holds 122 held-out questions, about 8–10 per tool plus no-tool and two-tool questions. `eval/run.py --url … --label …` sends each one with the 13 tool definitions in `eval/tools.json`, answers tool calls with `train/fakes.py` output, and scores tool choice, argument, answer facts and narration. Run it on the laptop GPU with the same GGUF and flags as the Pi; the full set takes about 30 s.
