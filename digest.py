@@ -12,6 +12,7 @@ Knowledge Base/Papers (papers), upgraded to full article text / abstract + PDF. 
 
   python3 digest.py --daily   service loop: keeps every 5 min, today's feed once it's past 07:00
   python3 digest.py --once    build today's feed now (if missing) and process keeps
+  python3 digest.py --backfill-pdfs   PDF copies for Knowledge Base notes saved before pifiles (safe to rerun)
   python3 digest.py --test    self-check
 """
 import base64, concurrent.futures as cf, datetime as dt, email.utils, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
@@ -456,9 +457,37 @@ def process_keeps():
         log(f"kept {n['title']} -> {'Papers' if target == papers else 'Blogs'}")
 
 
+def backfill_pdfs():
+    """PDF copies for Knowledge Base notes from before PDFs went to pifiles: blogs are rendered (fresh fetch with
+    images, else the article text saved in the note), papers reuse their Trilium PDF attachment (else arXiv)."""
+    _, _, papers, blogs = ensure_layout()
+    for folder, kind in ((blogs, "blogs"), (papers, "papers")):
+        for n in find("#pageUrl", folder, limit=5000) if folder else []:
+            attrs = {a["name"]: a["value"] for a in n["attributes"]}
+            if folder not in n["parentNoteIds"] or "pdfUrl" in attrs:
+                continue
+            nid, url, title = n["noteId"], attrs["pageUrl"], re.sub(r"^\W+", "", n["title"])
+            try:
+                if kind == "papers":
+                    att = next((a for a in etapi("GET", f"/notes/{nid}/attachments") if a["mime"] == "application/pdf"), None)
+                    pdf = etapi("GET", f"/attachments/{att['attachmentId']}/content") if att else saver.build(url)["pdf"]
+                else:
+                    try:
+                        content = saver.build(url)["pdf_content"]
+                    except Exception:  # page gone or blocked: the article text already in the note
+                        content = etapi("GET", f"/notes/{nid}/content").decode()
+                    pdf = render_pdf(title, content)
+                where = saver.store_pdf(nid, pdf, title, kind, url)
+                log(f"backfill {kind}: {title[:60]} -> {where or 'Trilium attachment'}")
+            except Exception as e:
+                log(f"backfill {kind} failed for {title[:60]}: {e!r}")
+
+
 def main():
     if "--test" in sys.argv:
         return test()
+    if "--backfill-pdfs" in sys.argv:
+        return backfill_pdfs()
     if "--once" in sys.argv:
         run_daily()
         return process_keeps()
