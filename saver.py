@@ -3,14 +3,14 @@
 
 Holds TRILIUM_TOKEN, so the MiniCPM container (whose read_file tool can read any file in it) never sees it.
 The model can only ask "save this link": no read, edit or delete of notes.
-  arXiv link/ID -> text note (authors, date, abstract) + the PDF as an attachment
-  link to a PDF -> text note + the PDF as an attachment
+  arXiv link/ID -> text note (authors, date, abstract) + the PDF (on pifiles, linked; else an attachment)
+  link to a PDF -> text note + the PDF (same)
   other link    -> text note with the page's article text (whitelisted tags only)
 Notes are filed like the web clipper / Daily Feed: blogs -> Knowledge Base/Blogs (#clipperInbox),
 papers and PDFs -> Knowledge Base/Papers (#kbPapers); Knowledge Base (TRILIUM_PARENT) if a folder is missing.
 Self-check: python3 saver.py --test
 """
-import datetime, html, json, os, re, sys, urllib.parse, urllib.request
+import datetime, hashlib, html, json, os, re, sys, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +20,10 @@ API = os.environ.get("TRILIUM_API", "http://trilium:8080/etapi")
 TOKEN = os.environ.get("TRILIUM_TOKEN", "")
 PARENT = os.environ.get("TRILIUM_PARENT", "")
 MAX_BYTES = 50 * 2**20
+# pifiles (separate repo/stack): PDFs go there instead of into Trilium's database on the SD card
+FILES_URL = os.environ.get("FILES_URL", "")  # http://files:8000 on the internal "pifiles" network
+FILES_TOKEN = os.environ.get("FILES_TOKEN", "")
+FILES_PUBLIC_URL = os.environ.get("FILES_PUBLIC_URL", "")  # what you open: https://dvpi-1.tailaae134.ts.net:8443
 
 
 def etapi(method, path, body=None, ctype=None):
@@ -116,6 +120,36 @@ def attach_pdf(note_id, pdf, name):
     etapi("PUT", f"/attachments/{att['attachmentId']}/content", pdf)
 
 
+def slug(title, url):
+    """file name for pifiles: readable, [a-z0-9-] only (its path whitelist), unique per URL"""
+    s = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80].rstrip("-") or "file"
+    return f"{s}-{hashlib.sha1(url.encode()).hexdigest()[:6]}"
+
+
+def pdf_link(public_url):
+    return f'<p>PDF: <a href="{html.escape(public_url)}">{html.escape(public_url.rsplit("/", 1)[-1])}</a></p>'
+
+
+def store_pdf(note_id, pdf, title, folder, url):
+    """PDF -> pifiles at {folder}/{YYYY-MM}/{slug}.pdf, linked from the note (+ #pdfUrl). Falls back to a Trilium
+    attachment if pifiles isn't configured or the upload fails, so the PDF is never lost. -> public URL or None"""
+    if FILES_URL and FILES_TOKEN:
+        path = f"{folder}/{datetime.date.today():%Y-%m}/{slug(title, url)}.pdf"
+        try:
+            req = urllib.request.Request(f"{FILES_URL}/{path}", pdf, method="PUT", headers={
+                "Authorization": f"Bearer {FILES_TOKEN}", "Content-Type": "application/pdf"})
+            urllib.request.urlopen(req, timeout=60).close()
+            public = f"{FILES_PUBLIC_URL or FILES_URL}/{path}"
+            etapi("PUT", f"/notes/{note_id}/content",
+                  (etapi("GET", f"/notes/{note_id}/content").decode() + pdf_link(public)).encode(), "text/plain")
+            label(note_id, "pdfUrl", public)
+            return public
+        except Exception as e:
+            print(f"pifiles upload failed ({e}); attaching to Trilium instead", file=sys.stderr, flush=True)
+    attach_pdf(note_id, pdf, (slug(title, url) if title else "document") + ".pdf")
+    return None
+
+
 def own_label_note(name):
     """noteId of the note that itself carries #name (search also returns notes inheriting it), or None"""
     q = urllib.parse.urlencode({"search": f"#{name}", "limit": 2000, "includeArchivedNotes": "true"})
@@ -140,10 +174,10 @@ def save(link):
                                           "content": b["content"]})["note"]
     for k, v in {"pageUrl": url, "clipType": "page", "iconClass": b["icon"], "savedBy": "minicpm"}.items():
         label(note["noteId"], k, v)
-    if b["pdf"]:
-        attach_pdf(note["noteId"], b["pdf"], b["pdf_name"])
+    stored = b["pdf"] and store_pdf(note["noteId"], b["pdf"], b["title"], "papers", url)
     where = etapi("GET", f"/notes/{parent}")["title"]
-    return f"Saved to Trilium in \"{where}\": \"{b['title']}\"" + (f" with {b['pdf_name']} attached." if b["pdf"] else ".")
+    return f"Saved to Trilium in \"{where}\": \"{b['title']}\"" + (
+        " with the PDF linked." if stored else f" with {b['pdf_name']} attached." if b["pdf"] else ".")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -171,6 +205,16 @@ def test():
     card = "<article><p>Image-Text-to-Text • 28B</p></article>"
     post = "<main><h1>Real post</h1><p>" + "words " * 300 + "</p></main>"
     assert clean_html(f"<body>{card}{post}</body>", "https://ex.com/").startswith("<h1>Real post</h1>")
+    s = slug("📄 Hacker News: Exit Signs — a Deep Dive!", "https://ex.com/a")
+    assert re.fullmatch(r"hacker-news-exit-signs-a-deep-dive-[0-9a-f]{6}", s), s
+    assert slug("x" * 200, "u").startswith("x" * 80 + "-") and slug("???", "u").startswith("file-")
+    assert pdf_link("https://h:8443/papers/2026-12/a.pdf") == '<p>PDF: <a href="https://h:8443/papers/2026-12/a.pdf">a.pdf</a></p>'
+    # pifiles down -> the PDF is attached to the note instead
+    global FILES_URL, FILES_TOKEN, attach_pdf
+    keep, got = (FILES_URL, FILES_TOKEN, attach_pdf), []
+    FILES_URL, FILES_TOKEN, attach_pdf = "http://127.0.0.1:9", "t", lambda nid, pdf, name: got.append((nid, name))
+    assert store_pdf("n1", b"%PDF", "A paper", "papers", "https://ex.com/p") is None and got[0][0] == "n1", got
+    FILES_URL, FILES_TOKEN, attach_pdf = keep
     print("ok")
 
 
