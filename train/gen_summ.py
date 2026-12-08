@@ -24,13 +24,21 @@ ARTICLES, EXAMPLES, EVAL, RAW = (os.path.join(DATA, f) for f in
                                  ("summ_articles.jsonl", "summ_examples.jsonl", "summ_eval.jsonl", "summ_raw.jsonl"))
 N_PAPERS, N_HN_DAYS, N_EVAL = 600, 45, 40
 
+SHORT = """- 2 plain sentences, at most 45 words: what it is about, then the single most important result or takeaway.
+  At most two numbers. A small model learns from this: fewer facts means fewer facts it can mix up."""
+# --style long: same coverage, lower density (one simple fact per sentence), for comparison with SHORT
+LONG = """- Up to 100 words in short, simple sentences, one fact per sentence: first what it is and who made it, then
+  how it works or what happened, then the key result or takeaway. Plain words; no sentence packs two claims.
+  A small model learns from this: simple sentences keep each fact attached to the right subject."""
+STYLE = {"short": (SHORT, 55, 3), "long": (LONG, 110, 9)}  # rules, max words, max sentences
+LENGTH, MAX_WORDS, MAX_SENT = STYLE["short"]
+
 RULES = """You write the summary a small on-device model will learn to imitate. Follow the format exactly.
 
 Task (the same prompt the small model gets): "{prompt}"
 
 Rules:
-- 2 plain sentences, at most 45 words: what it is about, then the single most important result or takeaway.
-  At most two numbers. A small model learns from this: fewer facts means fewer facts it can mix up.
+{length}
 - No preamble ("Summary:", "This article"), no lists, no markdown.
 - Use only facts stated in the text. Never add background, opinions or details from your own knowledge.
 - Numbers, names and versions copied exactly as written. Leave a number out rather than round or combine it.
@@ -121,7 +129,7 @@ def user_msg(a):
 
 def good(s, a):
     s = s.strip()
-    return (60 <= len(s) and len(s.split()) <= 55 and len(re.findall(r"[.!?](\s|$)", s)) <= 3 and not BAD.search(s)
+    return (60 <= len(s) and len(s.split()) <= MAX_WORDS and len(re.findall(r"[.!?](\s|$)", s)) <= MAX_SENT and not BAD.search(s)
             and numbers_ok(s, a["title"], a["text"]))
 
 
@@ -150,7 +158,7 @@ def generate(max_calls):
     with open(RAW, "a") as f:
         def one(a):
             try:  # max_tokens covers the teacher's hidden reasoning too: at 200 most replies came back empty, at 1500 one in eight
-                s = teach(RULES.format(prompt=D.PROMPT), user_msg(a), temperature=0.5, max_tokens=4000).strip()
+                s = teach(RULES.format(prompt=D.PROMPT, length=LENGTH), user_msg(a), temperature=0.5, max_tokens=4000).strip()
             except RuntimeError as e:
                 return str(e)
             with lock:
@@ -201,6 +209,10 @@ if __name__ == "__main__":
     ap.add_argument("--collect", action="store_true")
     ap.add_argument("--max-calls", type=int, default=2000)
     ap.add_argument("--test", action="store_true")
+    ap.add_argument("--style", choices=STYLE, default="short", help="long: files get a -long suffix")
     a = ap.parse_args()
+    LENGTH, MAX_WORDS, MAX_SENT = STYLE[a.style]
+    if a.style != "short":
+        RAW, EXAMPLES = (p.replace(".jsonl", f"-{a.style}.jsonl") for p in (RAW, EXAMPLES))
     os.makedirs(DATA, exist_ok=True)
     test() if a.test else collect() if a.collect else generate(a.max_calls)
