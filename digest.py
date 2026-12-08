@@ -212,7 +212,20 @@ def article_text(i):
     return i["lede"]
 
 
-def summarize(i):
+def summary_lora():
+    """per-request adapter scales: only the summary adapter on, if the server has one loaded; None = server default"""
+    req = urllib.request.Request(LLM.replace("/v1/chat/completions", "/lora-adapters"),
+                                 headers={"Authorization": "Bearer " + os.environ.get("LLAMA_API_KEY", "")})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            ads = json.load(r)
+    except Exception:
+        return None
+    lora = [{"id": a["id"], "scale": float("summary" in os.path.basename(a["path"]))} for a in ads]
+    return lora if any(a["scale"] for a in lora) else None
+
+
+def summarize(i, lora=None):
     """2-3 sentence MiniCPM summary, or "" (model busy/down, or nothing to read)."""
     text = article_text(i)
     if len(text) < 200:
@@ -220,6 +233,8 @@ def summarize(i):
     body = {"messages": [{"role": "system", "content": PROMPT},
                          {"role": "user", "content": f"Title: {i['title']}\n\n{text}"}],
             "max_tokens": 150, "temperature": 0}  # 0: same article, same summary (0.3 flipped facts run to run)
+    if lora:
+        body["lora"] = lora
     req = urllib.request.Request(LLM, json.dumps(body).encode(), {
         "Content-Type": "application/json", "Authorization": "Bearer " + os.environ.get("LLAMA_API_KEY", "")})
     try:
@@ -261,9 +276,10 @@ def run_daily(today=None):
     json.dump((seen + [i["url"] for i in items])[-5000:], open(STATE, "w"))
     log(f"feed {today}: {sum(i['kind'] == 'postmortem' for i in items)} postmortems, "
         f"{sum(i['kind'] == 'blog' for i in items)} posts, {sum(i['kind'] == 'paper' for i in items)} papers")
-    done = 0
+    done, lora = 0, summary_lora()
+    log(f"summary adapter: {'on' if lora else 'none loaded, server default'}")
     for i in items:  # notes are already visible; summaries fill in at ~25 s each (-np 1: chat waits meanwhile)
-        i["summary"] = summarize(i)
+        i["summary"] = summarize(i, lora)
         if i["summary"]:
             etapi("PUT", f"/notes/{i['nid']}/content", item_html(i).encode(), "text/plain")
             done += 1
